@@ -1,0 +1,43 @@
+name: ci
+
+# Also run by publish.yml before every release.
+on:
+  pull_request:
+  workflow_call:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # hatch-vcs reads the version from tags
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run ruff format --check src tests examples
+      - run: uv run ruff check src tests examples
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}
+      - name: Install Lean (the release in lean-toolchain)
+        run: |
+          if [ ! -x ~/.elan/bin/elan ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          ~/.elan/bin/elan toolchain install "$(cat lean-toolchain)"
+      - run: uv run pytest -q

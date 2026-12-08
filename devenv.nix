@@ -3,8 +3,8 @@
 {
   packages = [
     pkgs.elan # runs the Lean release pinned in ./lean-toolchain, installing it on first use
-    pkgs.ruff
   ];
+  # ruff and pytest come from the dev dependency group, synced into the venv.
 
   languages.python = {
     enable = true;

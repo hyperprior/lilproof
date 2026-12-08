@@ -34,8 +34,11 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
+  ci: # lint and the tests on every supported Python
+    uses: ./.github/workflows/ci.yml
+
   publish:
-    needs: version
+    needs: [version, ci]
     if: needs.version.outputs.tag
     runs-on: ubuntu-latest
     environment: pypi
@@ -51,11 +54,6 @@ jobs:
       - if: needs.version.outputs.new
         run: git tag "$TAG"
       - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
-      - name: Install Lean
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --no-modify-path --default-toolchain stable
-      - run: uv run pytest -q
       - run: uv build
       - name: Check the build has the tag's version
         run: ls "dist/lilproof-${TAG#v}-py3-none-any.whl"

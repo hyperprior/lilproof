@@ -19,7 +19,10 @@ classifiers = [
 Repository = "https://github.com/hyperprior/lilproof"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.17",
+]
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
