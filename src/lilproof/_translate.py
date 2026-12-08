@@ -11,8 +11,10 @@ import __future__
 import ast
 import builtins
 import inspect
+import itertools
 import textwrap
 import types
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 INT, PROP = "Int", "Prop"
@@ -84,7 +86,8 @@ class Program:
 
     @property
     def source(self) -> str:
-        parts = [f"namespace {NAMESPACE}\n"]
+        # Locals the Python assigns but never reads would each draw a warning.
+        parts = [f"set_option linter.unusedVariables false\nnamespace {NAMESPACE}\n"]
         parts += [d.text for d in self.declarations]
         parts.append(f"end {NAMESPACE}\n")
         parts.append(f"#print axioms {NAMESPACE}.{lean_name(self.theorem)}\n")
@@ -92,7 +95,7 @@ class Program:
 
     def origin_of_line(self, line: int) -> Origin:
         """The Python origin of a 1-based line of `source`."""
-        start = 3  # after `namespace` and a blank line
+        start = 4  # after `set_option`, `namespace` and a blank line
         for d in self.declarations:
             size = d.text.count("\n") + 1  # the declaration and the blank line after it
             if line < start + size:
@@ -210,6 +213,14 @@ def _type(annotation: ast.expr | None) -> str | None:
 _Env = dict[str, tuple[str, str]]  # Python name -> (Lean expression, type)
 
 
+class _Unbound(Exception):
+    """A local is unassigned on some path (see `_Translator.value_after`)."""
+
+
+def _returns(stmts: list[ast.stmt]) -> bool:
+    return any(isinstance(n, ast.Return) for s in stmts for n in ast.walk(s))
+
+
 class _Translator:
     def __init__(self, target: types.FunctionType):
         # `target` is being decorated, so its module-level name is not bound yet.
@@ -219,6 +230,7 @@ class _Translator:
         self.lean_names: dict[str, types.FunctionType] = {}
         self.stack: list[types.FunctionType] = []
         self.called_target = False
+        self.counters: list[Iterator[int]] = []
 
     def function(self, fn: object) -> _Function:
         if fn not in self.parsed:
@@ -232,28 +244,63 @@ class _Translator:
     def fail(self, fn: _Function, node: ast.AST, message: str) -> Unsupported:
         return Unsupported(f"{_origin(fn.obj, node)}: `{ast.unparse(node)}`: {message}")
 
-    def translate(self, fn: _Function, env: _Env) -> str:
+    def translate(self, fn: _Function, env: _Env, wrap: Callable[[str], str] = str) -> str:
+        """`fn`'s body as one Lean term; `wrap` is applied to each returned value."""
         if fn.obj in self.stack:
             raise Unsupported(f"{fn.origin}: recursion is not supported")
         self.stack.append(fn.obj)
+        # Fresh names are numbered per declaration, so a function's Lean text
+        # does not depend on what else is being translated.
+        self.counters.append(itertools.count(1))
         try:
-            return self.block(fn, fn.body, env)
+            return self.block(fn, fn.body, env, wrap)
         finally:
             self.stack.pop()
+            self.counters.pop()
 
     def define(self, fn: _Function) -> None:
-        """Emit an `int`-valued function as a Lean `def`, after its dependencies."""
+        """Emit `fn` as a Lean `def`, after the functions it calls.
+
+        A `bool` function returns a Lean `Bool`, the `decide` of its statement,
+        so a call to it can stand in an `if` condition."""
         if fn.obj in self.defs:
             return
         params = [lean_name(p) for p in fn.params]
-        body = self.translate(fn, {p: (lean_name(p), INT) for p in fn.params})
+        env = {p: (lean_name(p), INT) for p in fn.params}
+        if fn.returns == INT:
+            body, typ = self.translate(fn, env), "Int"
+        else:
+            body, typ = self.translate(fn, env, lambda p: f"(decide {p})"), "Bool"
         binders = f" ({' '.join(params)} : Int)" if params else ""
         self.defs[fn.obj] = Declaration(
-            fn.origin, f"def {lean_name(fn.name)}{binders} : Int :=\n  {body}\n"
+            fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
         )
 
-    def block(self, fn: _Function, stmts: list[ast.stmt], env: _Env) -> str:
+    def fresh(self, name: str) -> str:
+        # Python names cannot contain `'`, so these never clash with them.
+        return lean_name(f"{name}'{next(self.counters[-1])}")
+
+    def let(self, name: str, code: str, typ: str) -> tuple[str, tuple[str, str]]:
+        """A `let` binding `code` once, and what later uses of `name` refer to."""
+        var = self.fresh(name)
+        if typ == INT:
+            return f"let {var} := {code};", (var, INT)
+        return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
+
+    def block(
+        self,
+        fn: _Function,
+        stmts: list[ast.stmt],
+        env: _Env,
+        wrap: Callable[[str], str],
+        end: Callable[[_Env], str] | None = None,
+    ) -> str:
+        """`stmts` as a Lean term. Running off the end calls `end`, or is an error.
+
+        Each local is bound by a `let` once, and each `if` whose branches only
+        assign merges their results, so the term grows linearly with the code."""
         for i, s in enumerate(stmts):
+            rest = stmts[i + 1 :]
             match s:
                 case ast.Return(value=None):
                     raise self.fail(fn, s, "must return a value")
@@ -265,34 +312,108 @@ class _Translator:
                             s,
                             f"returns {_PYTHON[typ]}, but {fn.name} returns {_PYTHON[fn.returns]}",
                         )
-                    return code
+                    return wrap(code)
                 case ast.If(test=test, body=body, orelse=orelse):
-                    # Each branch continues with the statements after the `if`.
-                    rest = stmts[i + 1 :]
                     cond = self.expect(fn, test, env, PROP)
-                    yes = self.block(fn, body + rest, env)
-                    no = self.block(fn, orelse + rest, env)
+                    if not _returns(body) and not _returns(orelse):
+                        return self.merge(fn, s, cond, env, rest, wrap, end)
+                    # A branch that returns never reaches `rest`; one that may
+                    # not continues with it.
+                    yes = self.block(fn, body + rest, env, wrap, end)
+                    no = self.block(fn, orelse + rest, env, wrap, end)
                     return f"(if {cond} then {yes} else {no})"
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
-                    env = {**env, name: self.expr(fn, value, env)}
+                    return self.bind(fn, name, self.expr(fn, value, env), env, rest, wrap, end)
                 case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
                     value is not None
                 ):
                     typ = _type(ann)
                     if typ is None:
                         raise self.fail(fn, s, "annotate locals as `int` or `bool`")
-                    env = {**env, name: (self.expect(fn, value, env, typ), typ)}
+                    value = (self.expect(fn, value, env, typ), typ)
+                    return self.bind(fn, name, value, env, rest, wrap, end)
                 case ast.AugAssign(target=ast.Name(id=name), op=op, value=value):
                     target = ast.copy_location(ast.Name(name, ast.Load()), s)
                     update = ast.copy_location(ast.BinOp(target, op, value), s)
-                    env = {**env, name: self.expr(fn, update, env)}
+                    return self.bind(fn, name, self.expr(fn, update, env), env, rest, wrap, end)
                 case ast.Pass():
                     pass
                 case ast.For() | ast.While():
                     raise self.fail(fn, s, "loops are not supported")
                 case _:
                     raise self.fail(fn, s, "unsupported statement")
+        if end is not None:
+            return end(env)
         raise Unsupported(f"{fn.origin}: not every path returns a value")
+
+    def bind(
+        self,
+        fn: _Function,
+        name: str,
+        value: tuple[str, str],
+        env: _Env,
+        rest: list[ast.stmt],
+        wrap: Callable[[str], str],
+        end: Callable[[_Env], str] | None,
+    ) -> str:
+        decl, ref = self.let(name, *value)
+        body = self.block(fn, rest, {**env, name: ref}, wrap, end)
+        return f"({decl} {body})"
+
+    def merge(
+        self,
+        fn: _Function,
+        node: ast.If,
+        cond: str,
+        env: _Env,
+        rest: list[ast.stmt],
+        wrap: Callable[[str], str],
+        end: Callable[[_Env], str] | None,
+    ) -> str:
+        """An `if` whose branches only assign: bind each changed local to
+        `if cond then <its value after body> else <its value after orelse>`."""
+        changed = sorted(
+            {
+                n.id
+                for st in node.body + node.orelse
+                for n in ast.walk(st)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            }
+        )
+        decl, (test, _) = self.let("if", cond, PROP)
+        decls, env = [decl], dict(env)
+        for name in changed:
+            yes = self.value_after(fn, node.body, env, name)
+            no = self.value_after(fn, node.orelse, env, name)
+            if yes is None or no is None:
+                env.pop(name, None)  # assigned on one branch only: unbound after
+                continue
+            if len(yes[1] | no[1]) != 1:
+                raise self.fail(fn, node, f"`{name}` is an int on one path, a bool on another")
+            (typ,) = yes[1]
+            decl, env[name] = self.let(name, f"(if {test} then {yes[0]} else {no[0]})", typ)
+            decls.append(decl)
+        return f"({' '.join(decls)} {self.block(fn, rest, env, wrap, end)})"
+
+    def value_after(
+        self, fn: _Function, stmts: list[ast.stmt], env: _Env, name: str
+    ) -> tuple[str, set[str]] | None:
+        """The value of `name` after `stmts`, which do not return, and its types
+        on each path; None if some path leaves it unbound."""
+        types_seen: set[str] = set()
+
+        def end(after: _Env) -> str:
+            if name not in after:
+                raise _Unbound
+            code, typ = after[name]
+            types_seen.add(typ)
+            return code
+
+        try:
+            code = self.block(fn, stmts, env, str, end)
+        except _Unbound:
+            return None
+        return code, types_seen
 
     def expect(self, fn: _Function, node: ast.expr, env: _Env, typ: str) -> str:
         code, actual = self.expr(fn, node, env)
@@ -388,7 +509,8 @@ class _Translator:
             if len(args) != 1:
                 raise self.fail(fn, node, "abs takes one argument")
             x = self.expect(fn, args[0], env, INT)
-            return f"(if {x} < 0 then (-{x}) else {x})", INT
+            v = self.fresh("abs")  # bound once: `x` may be large
+            return f"(let {v} := {x}; if {v} < 0 then (-{v}) else {v})", INT
         if not isinstance(callee, types.FunctionType):
             raise self.fail(fn, node, f"`{name}` is not a function lilproof can translate")
         f = self.function(callee)
@@ -396,13 +518,10 @@ class _Translator:
             raise self.fail(fn, node, f"{f.name} takes {len(f.params)} arguments")
         codes = [self.expect(fn, a, env, INT) for a in args]
         self.called_target |= callee is self.target
-        if f.returns == PROP:
-            # bool functions are inlined: a Lean def returning `Prop` would not
-            # be decidable inside an `if`.
-            return self.translate(f, dict(zip(f.params, ((c, INT) for c in codes)))), PROP
         self.define(f)
         call = " ".join([lean_name(f.name), *codes])
-        return (f"({call})" if codes else call), INT
+        call = f"({call})" if codes else call
+        return (call, INT) if f.returns == INT else (f"({call} = true)", PROP)
 
     def resolve(self, fn: _Function, node: ast.AST, name: str) -> object:
         """What `name` refers to in `fn`, as Python would look it up when called."""

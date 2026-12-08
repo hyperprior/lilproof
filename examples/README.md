@@ -10,7 +10,7 @@ uv run python examples/clamp.py
 | --- | --- |
 | [`clamp.py`](clamp.py) | theorems as predicates, `implies` for preconditions, stacked `@prove` |
 | [`midpoint.py`](midpoint.py) | `//` by a literal; two formulas proved equal |
-| [`months.py`](months.py) | `if`/early returns, `%`, local variables, a `bool` helper inlined into the theorem |
+| [`months.py`](months.py) | `if`/early returns, `%`, local variables, a `bool` helper as a Lean `Bool` def |
 | [`distance.py`](distance.py) | `abs`, properties relating several calls (triangle inequality) |
 | [`custom_tactic.py`](custom_tactic.py) | `tactic=` for a non-linear fact the default proof cannot find |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |

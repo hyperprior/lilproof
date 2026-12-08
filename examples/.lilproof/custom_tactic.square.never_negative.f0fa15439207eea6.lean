@@ -1,3 +1,4 @@
+set_option linter.unusedVariables false
 namespace LilProof
 
 def «square» («x» : Int) : Int :=

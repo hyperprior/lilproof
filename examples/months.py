@@ -1,5 +1,5 @@
-"""Branches, early returns, `%` and helpers. `is_leap` returns `bool`, so it is
-inlined into the Lean; `days_in_month` returns `int`, so it becomes a Lean `def`."""
+"""Branches, early returns, `%` and helpers. `is_leap` returns `bool`, so it
+becomes a Lean `def` returning `Bool`; `days_in_month` becomes one returning `Int`."""
 
 from lilproof import implies, prove
 

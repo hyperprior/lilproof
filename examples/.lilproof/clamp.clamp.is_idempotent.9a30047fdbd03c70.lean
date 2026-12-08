@@ -1,3 +1,4 @@
+set_option linter.unusedVariables false
 namespace LilProof
 
 def «clamp» («lo» «hi» «x» : Int) : Int :=

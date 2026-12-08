@@ -87,8 +87,8 @@ Functions whose parameters are annotated `int` and which return `int` or `bool`,
 | `and`, `or`, `not`, `implies(p, q)` | `∧`, `∨`, `¬`, `→` |
 | `min`, `max`, `abs` | `Min.min`, `Max.max`, `if` |
 | `if`/`elif`/`else`, early `return`, `a if c else b` | `if … then … else` |
-| `y = …`, `y += …`, `y: int = …` | substituted into later uses |
-| calls to other such functions | `def` for `int` functions; `bool` functions are inlined |
+| `y = …`, `y += …`, `y: int = …`; an `if` that only assigns | `let`, bound once; the `if` picks each changed value |
+| calls to other such functions | `def`s returning `Int`, or `Bool` for `bool` functions |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated

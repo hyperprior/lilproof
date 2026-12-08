@@ -1,3 +1,4 @@
+set_option linter.unusedVariables false
 namespace LilProof
 
 def «midpoint» («lo» «hi» : Int) : Int :=

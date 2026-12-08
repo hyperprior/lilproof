@@ -3,6 +3,7 @@ subset are run in Python, and Lean's kernel must compute the same results
 from their translations. One Lean file checks them all."""
 
 import importlib.util
+import inspect
 import random
 import textwrap
 
@@ -13,9 +14,9 @@ from lilproof._translate import NAMESPACE, translate
 
 SEED = 0
 FUNCTIONS = 100
-MAX_DECLARATION = 6_000  # characters of Lean
 INPUTS_PER_FUNCTION = 3
 PARAMS = ("x", "y", "z")
+MAX_GROWTH = 12  # characters of Lean per character of Python
 
 
 class Generator:
@@ -187,25 +188,22 @@ def test_lean_computes_what_python_computes(tmp_path):
     spec.loader.exec_module(module)
 
     # Merge every program into one file; helpers shared between them appear once.
-    # Inlining can make a term huge, and Lean slow to elaborate it; skip those.
     seen: set[str] = set()
-    # `decide` needs a `Decidable` instance as large as the statement.
-    lines = ["set_option synthInstance.maxSize 4096", f"namespace {NAMESPACE}", ""]
+    lines = ["set_option linter.unusedVariables false", f"namespace {NAMESPACE}", ""]
     owners: list[tuple[int, str]] = []  # (first Lean line, Python function)
-    checked = 0
     for name in names:
         program = translate(getattr(module, name), getattr(module, f"t_{name}"), "decide +kernel")
-        if any(len(d.text) > MAX_DECLARATION for d in program.declarations):
-            continue
-        checked += 1
         for decl in program.declarations:
+            # #14: each local is bound once and assign-only `if`s are merged,
+            # so a declaration stays within a constant factor of its source.
+            source = inspect.getsource(getattr(module, decl.origin.name))
+            assert len(decl.text) <= MAX_GROWTH * len(source), decl.origin
             if decl.text in seen:
                 continue
             seen.add(decl.text)
             owners.append((len(lines) + 1, decl.origin.name))
             lines += decl.text.splitlines() + [""]
     lines.append(f"end {NAMESPACE}")
-    assert checked >= FUNCTIONS * 3 // 4, f"only {checked} of {FUNCTIONS} small enough to check"
     result = _lean.run("\n".join(lines) + "\n")
 
     def owner(line: int) -> str:
