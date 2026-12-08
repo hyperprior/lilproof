@@ -12,13 +12,17 @@ theorem into Lean 4 and has Lean's kernel prove the theorem for all inputs.
 - `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`,
   counterexample search in Python.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
-  through Lean; skipped when Lean is missing.
+  through Lean; skipped when Lean is missing. `tests/test_examples.py` runs each example
+  with `LILPROOF=check`.
+- `examples/`: runnable scripts with committed `examples/.lilproof/` records. New features
+  get an example; keep `examples/README.md`'s table in sync.
 
 ## Commands
 
 ```sh
-uv run pytest -q                       # needs Lean for test_prove.py
-uvx ruff format src tests && uvx ruff check src tests
+uv run pytest -q                       # needs Lean for test_prove.py and test_examples.py
+for f in examples/*.py; do uv run python "$f"; done   # refresh examples/.lilproof/
+uvx ruff format src tests examples && uvx ruff check src tests examples
 uv build && uvx twine check dist/*
 ```
 
@@ -34,7 +38,8 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
 - A proof is accepted only with exit 0, no errors, and axioms within `STANDARD_AXIOMS`.
 - Generated Lean is deterministic: records are keyed by its SHA-256, so any change to the
   output invalidates every user's committed `.lilproof/` records. Treat output changes as
-  user-visible and note them in the release.
+  user-visible and note them in the release. Rerun the examples to refresh their records,
+  and delete the stale ones.
 - Python 3.10+ (uses `match`); no runtime dependencies.
 
 ## Releasing

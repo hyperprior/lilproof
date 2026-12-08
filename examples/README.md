@@ -1,0 +1,19 @@
+# Examples
+
+Each file proves its theorems when it runs:
+
+```sh
+uv run python examples/clamp.py
+```
+
+| File | Shows |
+| --- | --- |
+| [`clamp.py`](clamp.py) | theorems as predicates, `implies` for preconditions, stacked `@prove` |
+| [`midpoint.py`](midpoint.py) | `//` by a literal; two formulas proved equal |
+| [`months.py`](months.py) | `if`/early returns, `%`, local variables, a `bool` helper inlined into the theorem |
+| [`distance.py`](distance.py) | `abs`, properties relating several calls (triangle inequality) |
+| [`custom_tactic.py`](custom_tactic.py) | `tactic=` for a non-linear fact the default proof cannot find |
+| [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
+
+The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean
+installed. `LILPROOF=check` reruns them all in Lean.

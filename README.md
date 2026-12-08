@@ -100,6 +100,8 @@ Helpers must be defined before the decorated function is. A theorem must call th
 decorates. Stack `@prove` to prove several theorems.
 
 `lilproof.to_lean(func, theorem)` returns the Lean without running it.
+[`examples/`](https://github.com/hyperprior/lilproof/tree/main/examples) has runnable
+examples of each feature.
 
 ## What is proved, and what is trusted
 
