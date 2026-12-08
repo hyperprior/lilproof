@@ -21,12 +21,19 @@ theorem into Lean 4 and has Lean's kernel prove the theorem for all inputs.
 
 ## Commands
 
+`devenv shell` gives Python with the synced venv, ruff, and elan running the Lean release
+pinned in `lean-toolchain` (installed on first use). Inside it:
+
 ```sh
-uv run pytest -q                       # needs Lean for test_prove.py and test_examples.py
-for f in examples/*.py; do uv run python "$f"; done   # refresh examples/.lilproof/
-uvx ruff format src tests examples && uvx ruff check src tests examples
-uv build && uvx twine check dist/*
+pytest -q             # needs Lean for test_prove.py, test_examples.py, test_fuzz.py
+lint                  # ruff format --check + ruff check
+fmt                   # ruff format + ruff check --fix
+refresh-examples      # re-prove the examples, rewrite examples/.lilproof/
+devenv test           # lint + pytest, from outside the shell
 ```
+
+Without devenv: `uv run pytest -q`, `uvx ruff ...`, and Lean from elan.
+`uv build && uvx twine check dist/*` checks the package.
 
 Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
 

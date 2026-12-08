@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv
