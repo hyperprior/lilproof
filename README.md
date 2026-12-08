@@ -1,7 +1,7 @@
 # lilproof
 
-[![lil pump tweet](https://raw.githubusercontent.com/hyperprior/lilproof/main/lil-pump-tweet.png)](https://x.com/lilpump/status/2130227886078689765)
-
+[![lil pump tweet](lil-pump-tweet.png)](https://x.com/lilpump/status/2130227886078689765)
+f
 **Prove properties of Python functions in Lean 4, with a decorator.** The theorem is plain
 Python; lilproof translates it and the function into Lean, and Lean's kernel checks the proof
 when the module is imported.
