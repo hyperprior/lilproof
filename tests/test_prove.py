@@ -23,6 +23,18 @@ def test_proves_a_true_theorem_and_returns_the_function_unchanged():
     assert prove(clamp_bounds)(clamp) is clamp
 
 
+def literals_are_ints(x: int) -> bool:
+    # False at x = 0. Were `3 - 5` read as a Lean `Nat`, it would be 0 and Lean
+    # would prove this.
+    return 3 - 5 == 0 or clamp(x, x, x) == x + 1
+
+
+def test_literals_are_ints_not_nats():
+    with pytest.raises(ProofError) as e:
+        prove(literals_are_ints)(clamp)
+    assert e.value.counterexample is not None
+
+
 def test_false_theorem_reports_a_counterexample():
     with pytest.raises(ProofError) as e:
         prove(clamp_at_most_hi)(clamp)
@@ -60,6 +72,14 @@ def test_changed_proof_replaces_its_record(records):
     prove(clamp_bounds, tactic="unfold «clamp»\nomega")(clamp)
     [record] = records.glob("*.lean")
     assert "omega" in record.read_text()
+
+
+def test_tactic_indented_with_the_surrounding_code():
+    prove(
+        clamp_bounds,
+        tactic="""unfold clamp
+                  omega""",
+    )(clamp)
 
 
 @pytest.mark.parametrize("tactic", ["sorry", "native_decide"])

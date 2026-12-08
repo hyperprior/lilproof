@@ -120,3 +120,19 @@ def test_rejects(func, reason, monkeypatch):
     with pytest.raises(Unsupported, match=reason) as e:
         to_lean(func, theorem)
     assert __file__ in str(e.value)
+
+
+def test_rejects_source_edited_after_import(tmp_path, monkeypatch):
+    path = tmp_path / "edited.py"
+    path.write_text(
+        "from __future__ import annotations\n\n"
+        "def theorem(x: int) -> bool:\n    return f(x) >= x\n\n"
+        "def f(x: int) -> int:\n    return x + 1\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import edited
+
+    assert "«x» + (1 : Int)" in to_lean(edited.f, edited.theorem)
+    path.write_text(path.read_text().replace("x + 1", "x + 10"))
+    with pytest.raises(Unsupported, match="source file has changed"):
+        to_lean(edited.f, edited.theorem)

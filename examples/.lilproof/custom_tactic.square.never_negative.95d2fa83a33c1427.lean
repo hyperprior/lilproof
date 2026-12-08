@@ -3,7 +3,7 @@ namespace LilProof
 def «square» («x» : Int) : Int :=
   («x» * «x»)
 
-theorem «never_negative» : ∀ («x» : Int), ((«square» «x») ≥ 0) := by
+theorem «never_negative» : ∀ («x» : Int), ((«square» «x») ≥ (0 : Int)) := by
   intro «x»
   unfold square
   rcases Int.le_total 0 x with h | h

@@ -48,7 +48,7 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
     Both functions, and every function they call, are translated to Lean when
     the decorator runs. The decorated function is returned unchanged.
     `tactic` replaces the default proof, `grind` told to unfold every
-    translated `int` function.
+    translated `int` function. Its indentation is cleaned like a docstring's.
 
     A proof is recorded in a `.lilproof/` directory beside the module, and
     reused while the generated Lean is unchanged, so only whoever changes a

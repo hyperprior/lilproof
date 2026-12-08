@@ -13,7 +13,9 @@ theorem into Lean 4 and has Lean's kernel prove the theorem for all inputs.
   counterexample search in Python.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
   through Lean; skipped when Lean is missing. `tests/test_examples.py` runs each example
-  with `LILPROOF=check`.
+  with `LILPROOF=check`. `tests/test_fuzz.py` generates random functions from the subset
+  (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
+  one batched file.
 - `examples/`: runnable scripts with committed `examples/.lilproof/` records. New features
   get an example; keep `examples/README.md`'s table in sync.
 
@@ -34,7 +36,11 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
   in Python and Lean for every input (including where Python raises). Otherwise raise
   `Unsupported` with `file:line`. Never approximate.
 - Every newly supported construct gets a concrete-value case in `facts()` in
-  `tests/test_prove.py`, proved by `decide`, so Lean and Python must agree on it.
+  `tests/test_prove.py`, proved by `decide`, and a production in `tests/test_fuzz.py`'s
+  `Generator`, so Lean and Python must agree on it. After changing the translator, run
+  the fuzz test with several other `SEED`s locally.
+- Every Lean term has an explicit type: integer literals are emitted as `(n : Int)`.
+  Untyped, an all-literal subterm such as `3 - 5 = 0` elaborates as `Nat`, where it is true.
 - A proof is accepted only with exit 0, no errors, and axioms within `STANDARD_AXIOMS`.
 - Generated Lean is deterministic: records are keyed by its SHA-256, so any change to the
   output invalidates every user's committed `.lilproof/` records. Treat output changes as

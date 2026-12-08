@@ -6,6 +6,7 @@ rather than being translated approximately.
 """
 
 from __future__ import annotations
+import __future__
 
 import ast
 import builtins
@@ -122,6 +123,11 @@ def _parse(fn: object) -> _Function:
     origin = _origin(fn)
     if not isinstance(node, ast.FunctionDef) or node.name != fn.__name__:
         raise Unsupported(f"{origin}: only `def` functions can be translated")
+    if not _same_code(_compile(fn, source), fn.__code__):
+        raise Unsupported(
+            f"{origin}: the source file has changed since {fn.__name__} was compiled; "
+            "reload the module"
+        )
     a = node.args
     if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
         raise Unsupported(f"{origin}: only plain positional parameters are supported")
@@ -140,6 +146,59 @@ def _parse(fn: object) -> _Function:
         n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
     )
     return _Function(fn, fn.__name__, tuple(params), returns, body, assigned, origin)
+
+
+_FUTURE_FLAGS = 0
+for _feature in __future__.all_feature_names:
+    _FUTURE_FLAGS |= getattr(__future__, _feature).compiler_flag
+
+
+def _compile(fn: types.FunctionType, source: str) -> types.CodeType | None:
+    """The code object `source` compiles to for `fn`, compiled as `fn` was."""
+    free = fn.__code__.co_freevars
+    if free:
+        # Inside a function that binds the free variables, so they compile as
+        # closure reads rather than globals.
+        cells = "".join(f"    {name} = None\n" for name in free)
+        source = f"def _lilproof_scope():\n{cells}{textwrap.indent(source, '    ')}"
+    flags = fn.__code__.co_flags & _FUTURE_FLAGS
+    module = compile(source, fn.__code__.co_filename, "exec", flags=flags, dont_inherit=True)
+    pending = [module]
+    while pending:
+        for const in pending.pop().co_consts:
+            if isinstance(const, types.CodeType):
+                if const.co_name == fn.__name__:
+                    return const
+                pending.append(const)
+    return None
+
+
+def _same_code(a: types.CodeType | None, b: types.CodeType) -> bool:
+    """Equal bytecode, constants and names; positions and nesting may differ."""
+    if a is None:
+        return False
+    fields = (
+        "co_code",
+        "co_names",
+        "co_varnames",
+        "co_freevars",
+        "co_cellvars",
+        "co_argcount",
+        "co_posonlyargcount",
+        "co_kwonlyargcount",
+    )
+    if any(getattr(a, f) != getattr(b, f) for f in fields):
+        return False
+    if a.co_flags & ~inspect.CO_NESTED != b.co_flags & ~inspect.CO_NESTED:
+        return False
+    if len(a.co_consts) != len(b.co_consts):
+        return False
+    return all(
+        _same_code(x, y)
+        if isinstance(x, types.CodeType) and isinstance(y, types.CodeType)
+        else type(x) is type(y) and x == y
+        for x, y in zip(a.co_consts, b.co_consts)
+    )
 
 
 def _type(annotation: ast.expr | None) -> str | None:
@@ -247,7 +306,9 @@ class _Translator:
             case ast.Constant(value=bool() as b):
                 return ("True" if b else "False"), PROP
             case ast.Constant(value=int() as v):
-                return str(v), INT
+                # Typed, or Lean reads an all-literal subterm like `3 - 5 = 0`
+                # as `Nat`, where it is true.
+                return f"({v} : Int)", INT
             case ast.Name(id=name):
                 if name in env:
                     return env[name]
@@ -275,7 +336,7 @@ class _Translator:
                 # For a positive divisor, Python's floor division and Lean's
                 # Euclidean `/` and `%` agree. For others they differ, or Python raises.
                 sym = "/" if isinstance(op, ast.FloorDiv) else "%"
-                return f"({self.expect(fn, l, env, INT)} {sym} {k})", INT
+                return f"({self.expect(fn, l, env, INT)} {sym} ({k} : Int))", INT
             case ast.BinOp(op=ast.FloorDiv() | ast.Mod()):
                 raise self.fail(fn, node, "the divisor must be a positive integer literal")
             case ast.BinOp(op=ast.Div()):
@@ -384,7 +445,9 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     head += f" ∀ ({params} : Int), {statement} := by\n" if params else f" {statement} := by\n"
     if params:
         head += f"  intro {params}\n"
-    proof = textwrap.indent(textwrap.dedent(tactic).strip(), "  ")
+    # Cleaned like a docstring, so a triple-quoted tactic can start on the
+    # line of its opening quotes and be indented with the code around it.
+    proof = textwrap.indent(inspect.cleandoc(tactic), "  ")
 
     program = Program(thm.name, thm.origin, list(tr.defs.values()))
     program.declarations.append(Declaration(thm.origin, f"{head}{proof}\n"))

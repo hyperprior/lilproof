@@ -1,7 +1,7 @@
 namespace LilProof
 
 def «midpoint» («lo» «hi» : Int) : Int :=
-  («lo» + ((«hi» - «lo») / 2))
+  («lo» + ((«hi» - «lo») / (2 : Int)))
 
 theorem «is_between» : ∀ («lo» «hi» : Int), ((«lo» ≤ «hi») → («lo» ≤ («midpoint» «lo» «hi») ∧ («midpoint» «lo» «hi») ≤ «hi»)) := by
   intro «lo» «hi»
