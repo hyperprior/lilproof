@@ -1,0 +1,144 @@
+import pytest
+from conftest import needs_lean
+
+import lilproof._lean
+from lilproof import LeanNotFound, ProofError, implies, prove
+
+pytestmark = needs_lean
+
+
+def clamp_bounds(lo: int, hi: int, x: int) -> bool:
+    return implies(lo <= hi, lo <= clamp(lo, hi, x) <= hi)
+
+
+def clamp_at_most_hi(lo: int, hi: int, x: int) -> bool:
+    return clamp(lo, hi, x) <= hi
+
+
+def clamp(lo: int, hi: int, x: int) -> int:
+    return max(lo, min(hi, x))
+
+
+def test_proves_a_true_theorem_and_returns_the_function_unchanged():
+    assert prove(clamp_bounds)(clamp) is clamp
+
+
+def test_false_theorem_reports_a_counterexample():
+    with pytest.raises(ProofError) as e:
+        prove(clamp_at_most_hi)(clamp)
+    found = e.value.counterexample
+    assert found is not None
+    assert clamp_at_most_hi(**found) is False
+    assert "clamp_at_most_hi" in str(e.value)
+
+
+def test_recorded_proof_needs_no_lean(records, monkeypatch):
+    prove(clamp_bounds)(clamp)
+    assert len(list(records.glob("*.lean"))) == 1
+
+    def no_lean():
+        raise LeanNotFound("no Lean here")
+
+    monkeypatch.setattr(lilproof._lean, "find_lean", no_lean)
+    prove(clamp_bounds)(clamp)
+    with pytest.raises(LeanNotFound):
+        prove(clamp_bounds, tactic="grind [«clamp»]\n  done")(clamp)
+
+
+def test_check_mode_requires_a_record(monkeypatch):
+    monkeypatch.setenv("LILPROOF", "check")
+    with pytest.raises(ProofError, match="not recorded"):
+        prove(clamp_bounds)(clamp)
+    monkeypatch.delenv("LILPROOF")
+    prove(clamp_bounds)(clamp)
+    monkeypatch.setenv("LILPROOF", "check")
+    prove(clamp_bounds)(clamp)
+
+
+def test_changed_proof_replaces_its_record(records):
+    prove(clamp_bounds)(clamp)
+    prove(clamp_bounds, tactic="unfold «clamp»\nomega")(clamp)
+    [record] = records.glob("*.lean")
+    assert "omega" in record.read_text()
+
+
+@pytest.mark.parametrize("tactic", ["sorry", "native_decide"])
+def test_unchecked_proofs_are_rejected(tactic):
+    def two_plus_two() -> bool:
+        return add(2, 2) == 4
+
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    with pytest.raises(ProofError, match="axioms"):
+        prove(two_plus_two, tactic=tactic)(add)
+
+
+def test_lean_errors_point_at_the_python_theorem():
+    with pytest.raises(ProofError) as e:
+        prove(clamp_bounds, tactic="omega")(clamp)
+    assert f"{__file__}:" in str(e.value)
+    assert e.value.counterexample is None
+
+
+# Python and Lean must agree on each of these concrete facts; a translation
+# that changed meaning would make Lean reject one Python accepts.
+
+
+def floor_division(x: int) -> int:
+    return x // 2 + x % 3
+
+
+def power_abs(x: int) -> int:
+    return abs(x) ** 3 - max(x, 1, -x)
+
+
+def branches(x: int) -> int:
+    y = x * 2
+    y += 1
+    if y > 10:
+        return y
+    elif y < -10:
+        return -y
+    z: int = y if y > 0 else 0  # noqa: FURB136 (exercises conditional expressions)
+    return z
+
+
+def facts() -> bool:
+    return (
+        floor_division(-7) == -4 + 2
+        and floor_division(7) == 3 + 1
+        and power_abs(-2) == 6
+        and power_abs(0) == -1
+        and branches(6) == 13
+        and branches(-6) == 11
+        and branches(1) == 3
+        and branches(-1) == 0
+        and not (0 < branches(-1) <= 1)
+    )
+
+
+def test_translation_agrees_with_python():
+    assert facts()
+    prove(facts, tactic="decide")(branches)
+
+
+def test_helpers_and_nested_functions():
+    def is_between(lo: int, x: int, hi: int) -> bool:
+        return lo <= x and x <= hi  # noqa: PLR1716 (exercises `and`)
+
+    def sign(x: int) -> int:
+        if x > 0:
+            return 1
+        if x < 0:
+            return -1
+        return 0
+
+    def sign_times_self(x: int) -> bool:
+        return is_between(0, sign_magnitude(x), abs(x))
+
+    @prove(sign_times_self)
+    def sign_magnitude(x: int) -> int:
+        return sign(x) * x
+
+    assert sign_magnitude(-5) == 5

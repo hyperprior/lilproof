@@ -1,0 +1,95 @@
+"""Run Lean on a generated program and apply the trust policy."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+# Lean's standard axioms. Anything else, `sorryAx` and the axiom that
+# `native_decide` introduces included, means the kernel did not check the proof.
+STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
+
+_MESSAGE = re.compile(r"^[^\n]*?:(\d+):(\d+): (error|warning|info)(?:\([^)\n]*\))?: ", re.MULTILINE)
+# `#print axioms` output, which is not prefixed with a position.
+_AXIOM_REPORT = re.compile(
+    r"^'[^\n]*' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)\n?", re.MULTILINE
+)
+
+
+class LeanNotFound(RuntimeError):
+    """No Lean toolchain, and no recorded proof to fall back on."""
+
+
+@dataclass(frozen=True)
+class Message:
+    line: int
+    severity: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Result:
+    returncode: int
+    output: str
+    messages: tuple[Message, ...]
+    axioms: frozenset[str] | None  # None when Lean printed no axiom report
+
+    @property
+    def errors(self) -> list[Message]:
+        return [m for m in self.messages if m.severity == "error"]
+
+    @property
+    def untrusted_axioms(self) -> frozenset[str]:
+        return (self.axioms or frozenset()) - STANDARD_AXIOMS
+
+    @property
+    def ok(self) -> bool:
+        return (
+            self.returncode == 0
+            and not self.errors
+            and self.axioms is not None
+            and not self.untrusted_axioms
+        )
+
+
+def find_lean() -> str:
+    """`$LILPROOF_LEAN`, then `lean` on PATH, then elan's default install."""
+    candidates = [os.environ.get("LILPROOF_LEAN"), shutil.which("lean")]
+    candidates.append(str(Path.home() / ".elan" / "bin" / "lean"))
+    for c in candidates:
+        if c and Path(c).is_file():
+            return c
+    raise LeanNotFound(
+        "Lean is not installed. Install it with elan "
+        "(https://lean-lang.org/install/) or set LILPROOF_LEAN to the `lean` binary."
+    )
+
+
+def run(source: str) -> Result:
+    lean = find_lean()
+    with tempfile.TemporaryDirectory(prefix="lilproof-") as d:
+        path = Path(d, "Proof.lean")
+        path.write_text(source, encoding="utf-8")
+        r = subprocess.run(
+            [lean, str(path)], capture_output=True, text=True, encoding="utf-8", check=False
+        )
+    output = (r.stdout + r.stderr).replace(str(path), "Proof.lean")
+    report = _AXIOM_REPORT.search(output)
+    axioms = None
+    if report is not None:
+        axioms = frozenset(a.strip() for a in (report[1] or "").split(",") if a.strip())
+    output = _AXIOM_REPORT.sub("", output)
+    return Result(r.returncode, output, _messages(output), axioms)
+
+
+def _messages(output: str) -> tuple[Message, ...]:
+    starts = list(_MESSAGE.finditer(output))
+    ends = [m.start() for m in starts[1:]] + [len(output)]
+    return tuple(
+        Message(int(m[1]), m[3], output[m.end() : end].rstrip()) for m, end in zip(starts, ends)
+    )

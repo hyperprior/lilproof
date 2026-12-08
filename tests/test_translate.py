@@ -1,0 +1,122 @@
+"""Python outside the translatable subset is rejected, never translated loosely."""
+
+import functools
+
+import pytest
+
+from lilproof import Unsupported, to_lean
+
+LIMIT = 10
+
+
+def true_div(x: int) -> int:
+    return x / 2
+
+
+def mod_by_variable(x: int, k: int) -> int:
+    return x % k
+
+
+def negative_divisor(x: int) -> int:
+    return x // -2
+
+
+def loop(x: int) -> int:
+    for _ in range(3):
+        x += 1
+    return x
+
+
+def recursive(x: int) -> int:
+    if x <= 0:
+        return 0
+    return recursive(x - 1)
+
+
+def uses_global(x: int) -> int:
+    return x + LIMIT
+
+
+def maybe_unassigned(x: int) -> int:
+    if x > 0:
+        y = 1
+    return y
+
+
+def falls_off_the_end(x: int) -> int:
+    if x > 0:
+        return 1
+
+
+def float_param(x: float) -> int:
+    return 0
+
+
+def keyword_call(x: int) -> int:
+    return max(x, 0, key=None)
+
+
+def truthiness(x: int) -> int:
+    if x:
+        return 1
+    return 0
+
+
+def bool_arithmetic(x: int) -> int:
+    return (x > 0) + 1
+
+
+def negative_power(x: int) -> int:
+    return x**-1
+
+
+def passthrough(f):
+    @functools.wraps(f)
+    def inner(*args):
+        return f(*args)
+
+    return inner
+
+
+@passthrough
+def wrapped(x: int) -> int:
+    return x
+
+
+# The theorems call `TARGET`, which each test points at the function under test.
+def one_arg(x: int) -> bool:
+    return TARGET(x) == TARGET(x)
+
+
+def two_args(x: int, k: int) -> bool:
+    return TARGET(x, k) == TARGET(x, k)
+
+
+TARGET = None
+
+
+@pytest.mark.parametrize(
+    ("func", "reason"),
+    [
+        (true_div, "float"),
+        (mod_by_variable, "positive integer literal"),
+        (negative_divisor, "positive integer literal"),
+        (loop, "loops"),
+        (recursive, "recursion"),
+        (uses_global, "only parameters and local variables"),
+        (maybe_unassigned, "may be unassigned"),
+        (falls_off_the_end, "not every path returns"),
+        (float_param, "must be annotated `int`"),
+        (keyword_call, "unsupported expression"),
+        (truthiness, "expected a bool"),
+        (bool_arithmetic, "expected an int"),
+        (negative_power, "non-negative integer literal"),
+        (wrapped, "wrapped by another decorator"),
+    ],
+)
+def test_rejects(func, reason, monkeypatch):
+    monkeypatch.setitem(globals(), "TARGET", func)
+    theorem = two_args if func is mod_by_variable else one_arg
+    with pytest.raises(Unsupported, match=reason) as e:
+        to_lean(func, theorem)
+    assert __file__ in str(e.value)
