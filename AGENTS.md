@@ -44,9 +44,12 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
 
 ## Releasing
 
-Bump `version` in `pyproject.toml`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-`.github/workflows/publish.yml` installs Lean, runs the tests, builds, and publishes to PyPI
-via trusted publishing (environment `pypi`).
+Every push to `main` is a release: `.github/workflows/publish.yml` tags the next patch
+version (`v0.1.0` → `v0.1.1`), installs Lean, runs the tests, builds, pushes the tag, and
+publishes to PyPI via trusted publishing (environment `pypi`). The version comes from git
+tags (hatch-vcs); there is no version in `pyproject.toml`. For a minor or major bump, tag
+the commit yourself and push both: `git tag v0.2.0 && git push origin main v0.2.0`.
+A failing test blocks the release, so run the tests before pushing.
 
 ## Follow-up work
 
