@@ -1,18 +1,55 @@
 name: publish
 
+# Every push to main is released: the next patch version is tagged and published.
+# Pushing a v* tag yourself (e.g. v0.2.0 for a minor bump) publishes that version.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
+concurrency:
+  group: publish # one release at a time, so two pushes never pick the same version
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.choose.outputs.tag }}
+      new: ${{ steps.choose.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: choose
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git tag --points-at HEAD --list 'v*')" ]]; then
+            echo "HEAD is already tagged; that tag's run publishes it."
+          else
+            latest=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+            IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
+            echo "tag=${major}.${minor}.$((patch + 1))" >> "$GITHUB_OUTPUT"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
+    needs: version
+    if: needs.version.outputs.tag
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write # PyPI trusted publishing
-      contents: read
+      contents: write # push the new tag
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # hatch-vcs reads the version from tags
+      - if: needs.version.outputs.new
+        run: git tag "$TAG"
       - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
       - name: Install Lean
         run: |
@@ -20,4 +57,8 @@ jobs:
             | sh -s -- -y --no-modify-path --default-toolchain stable
       - run: uv run pytest -q
       - run: uv build
+      - name: Check the build has the tag's version
+        run: ls "dist/lilproof-${TAG#v}-py3-none-any.whl"
+      - if: needs.version.outputs.new
+        run: git push origin "$TAG"
       - run: uv publish --trusted-publishing always
