@@ -21,10 +21,25 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 INT, PROP = "Int", "Prop"
+LIST = "List Int"  # list[int]
+RANGE = "range"  # range(...): iterated like a list of ints, but no list operations
 NAMESPACE = "LilProof"
 
 _TYPES = {"int": INT, "bool": PROP}
-_PYTHON = {INT: "int", PROP: "bool"}
+_PYTHON = {INT: "int", PROP: "bool", LIST: "list[int]", RANGE: "range"}
+_LEAN_TYPES = {INT: "Int", PROP: "Bool", LIST: "List Int"}
+
+
+def _as_value(code: str, typ: str) -> str:
+    """`code` as a Lean value: `bool`s are `Prop`s in expressions, `Bool`s as values."""
+    return f"(decide {code})" if typ == PROP else code
+
+
+def _from_value(var: str, typ: str) -> tuple[str, str]:
+    """What a Python name bound to the Lean value `var` translates to."""
+    return (f"({var} = true)", PROP) if typ == PROP else (var, typ)
+
+
 _ARITH = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
 _COMPARE = {
     ast.Lt: "<",
@@ -141,6 +156,19 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+
+-- Python's list indexing and slicing (negative indices count from the end;
+-- slice bounds clamp) and `range`.
+def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+  (if i < 0 then i + Int.ofNat xs.length else i).toNat
+def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
+def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+  (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
+def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+  (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
+def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'range» (a b : Int) : List Int :=
+  (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 """
 
 
@@ -178,11 +206,13 @@ def _parse(fn: object) -> _Function:
     for arg in [*a.posonlyargs, *a.args]:
         typ = _type(arg.annotation)
         if typ is None:
-            raise Unsupported(f"{origin}: parameter `{arg.arg}` must be annotated `int` or `bool`")
+            raise Unsupported(
+                f"{origin}: parameter `{arg.arg}` must be annotated `int`, `bool` or `list[int]`"
+            )
         params.append((arg.arg, typ))
     returns = _type(node.returns)
     if returns is None:
-        raise Unsupported(f"{origin}: return type must be annotated `int` or `bool`")
+        raise Unsupported(f"{origin}: return type must be annotated `int`, `bool` or `list[int]`")
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]  # docstring
@@ -246,8 +276,11 @@ def _same_code(a: types.CodeType | None, b: types.CodeType) -> bool:
 
 
 def _type(annotation: ast.expr | None) -> str | None:
-    if isinstance(annotation, ast.Name):
-        return _TYPES.get(annotation.id)
+    match annotation:
+        case ast.Name(id=name):
+            return _TYPES.get(name)
+        case ast.Subscript(value=ast.Name(id="list"), slice=ast.Name(id="int")):
+            return LIST
     return None
 
 
@@ -304,6 +337,7 @@ class _Translator:
         # In "ok" mode a body translates to when running it raises no exception
         # (a Prop), rather than to what it returns.
         self.ok_mode = False
+        self.helpers: set[str] = set()  # header defs the generated code uses
 
     def function(self, fn: object) -> _Function:
         if fn not in self.parsed:
@@ -340,10 +374,11 @@ class _Translator:
         if fn.obj in self.defs:
             return
         env = _param_env(fn.params)
-        if fn.returns == INT:
-            body, typ = self.translate(fn, env), "Int"
+        if fn.returns == PROP:
+            body = self.translate(fn, env, lambda p: f"(decide {p})")
         else:
-            body, typ = self.translate(fn, env, lambda p: f"(decide {p})"), "Bool"
+            body = self.translate(fn, env)
+        typ = _LEAN_TYPES[fn.returns]
         binders = f" {_binders(fn.params)}" if fn.params else ""
         self.defs[fn.obj] = Declaration(
             fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
@@ -372,14 +407,19 @@ class _Translator:
         if fn.obj not in self.partials:
             self.partials[fn.obj] = False  # recursion is rejected elsewhere
             for node in (n for s in fn.body for n in ast.walk(s)):
-                if _partial_op(node):
-                    self.partials[fn.obj] = True
+                if _partial_op(node) or (
+                    isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice)
+                ):
+                    self.partials[fn.obj] = True  # a zero divisor, or an IndexError
                     break
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                     try:
                         callee = self.resolve(fn, node, node.func.id)
                     except Unsupported:
                         continue  # reported when the call is translated
+                    if callee in (builtins.min, builtins.max) and len(node.args) == 1:
+                        self.partials[fn.obj] = True  # ValueError on an empty list
+                        break
                     if (
                         isinstance(callee, types.FunctionType)
                         and callee is not implies
@@ -398,7 +438,9 @@ class _Translator:
         var = self.fresh(name)
         if typ == INT:
             return f"let {var} := {code};", (var, INT)
-        return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
+        if typ == PROP:
+            return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
+        return f"let {var} : List Int := {code};", (var, typ)  # a list, or a range
 
     def block(
         self,
@@ -578,15 +620,15 @@ class _Translator:
         binders = []
         for name, typ in params:
             var = self.fresh(name)
-            binders.append(f"({var} : {'Int' if typ == INT else 'Bool'})")
-            rest_env[name] = (var, INT) if typ == INT else (f"({var} = true)", PROP)
+            binders.append(f"({var} : {_LEAN_TYPES[typ]})")
+            rest_env[name] = _from_value(var, typ)
         body = self.block(fn, rest, rest_env, wrap, end)
         k_def = (
             f"let {k} := fun {' '.join(binders)} => {body};" if params else f"let {k} := {body};"
         )
 
         def call_k(after: _Env) -> str:
-            args = [after[n][0] if t == INT else f"(decide {after[n][0]})" for n, t in params]
+            args = [_as_value(after[n][0], t) for n, t in params]
             return f"({k} {' '.join(args)})" if args else k
 
         yes = self.block(fn, node.body, env, wrap, call_k)
@@ -647,11 +689,23 @@ class _Translator:
                 acc = None
                 for i in range(len(ops), 0, -1):
                     if acc is not None:
-                        a = self.expect(fn, values[i - 1], env, INT)
-                        b = self.expect(fn, values[i], env, INT)
-                        acc = f"(({a} {_COMPARE[type(ops[i - 1])]} {b}) → {acc})"
+                        a, b = self.expr(fn, values[i - 1], env), self.expr(fn, values[i], env)
+                        acc = f"(({self.compare(fn, node, ops[i - 1], a, b)}) → {acc})"
                     acc = _conj(self.ok(fn, values[i], env), acc)
                 return _conj(self.ok(fn, left, env), acc)
+            case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi)):
+                parts = [self.ok(fn, n, env) for n in (v, lo, hi) if n is not None]
+                return _conj(*parts)
+            case ast.Subscript(value=v, slice=i):
+                xs, idx = self.expr(fn, v, env)[0], self.expect(fn, i, env, INT)
+                n = f"(Int.ofNat (List.length {xs}))"
+                return _conj(
+                    self.ok(fn, v, env), self.ok(fn, i, env), f"(-{n} ≤ {idx} ∧ {idx} < {n})"
+                )
+            case ast.List(elts=elts):
+                return _conj(*(self.ok(fn, e, env) for e in elts))
+            case ast.ListComp() | ast.GeneratorExp():
+                return self.ok_comprehension(fn, node, env)
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 yes, no = self.ok(fn, body, env), self.ok(fn, orelse, env)
                 branch = None
@@ -663,20 +717,82 @@ class _Translator:
                 # Every argument is evaluated, `implies`'s included.
                 parts = [self.ok(fn, a, env) for a in args]
                 callee = self.resolve(fn, node, name)
+                if callee in (builtins.min, builtins.max) and len(args) == 1:
+                    parts.append(f"({self.items(fn, args[0], env)} ≠ [])")  # else ValueError
                 if isinstance(callee, types.FunctionType) and callee is not implies:
                     f = self.function(callee)
                     if self.partial(f):
                         self.expr(fn, node, env)  # defines `f` and `«f'ok»`
                         codes = [
-                            self.expect(fn, a, env, INT)
-                            if t == INT
-                            else f"(decide {self.expect(fn, a, env, PROP)})"
+                            _as_value(self.expect(fn, a, env, t), t)
                             for a, (_, t) in zip(args, f.params)
                         ]
                         call = " ".join([lean_name(f"{f.name}'ok"), *codes])
                         parts.append(f"(({call}) = true)")
                 return _conj(*parts)
         return None
+
+    def ok_comprehension(
+        self, fn: _Function, node: ast.ListComp | ast.GeneratorExp, env: _Env
+    ) -> str | None:
+        """The iterable raises nothing, nor, for each element, do the `if`s
+        (each only if those before it hold) or the element (if they all do)."""
+        source, inner, var = self.generator(fn, node, env, filtered=False)
+        acc = self.ok(fn, node.elt, inner)
+        for c in reversed(node.generators[0].ifs):
+            if acc is not None:
+                acc = f"({self.expect(fn, c, inner, PROP)} → {acc})"
+            acc = _conj(self.ok(fn, c, inner), acc)
+        each = None if acc is None else f"((List.all {source} (fun {var} => decide {acc})) = true)"
+        return _conj(self.ok(fn, node.generators[0].iter, env), each)
+
+    def generator(
+        self,
+        fn: _Function,
+        node: ast.ListComp | ast.GeneratorExp,
+        env: _Env,
+        *,
+        filtered: bool = True,
+    ) -> tuple[str, _Env, str]:
+        """`for x in xs if c` as the list of `x`s it yields, the environment of the
+        element expression, and the Lean name bound to `x`."""
+        match node.generators:
+            case [ast.comprehension(target=ast.Name(id=name), iter=it, ifs=ifs, is_async=0)]:
+                pass
+            case _:
+                raise self.fail(fn, node, "only one `for <name> in ...` is supported")
+        source = self.items(fn, it, env)
+        var = self.fresh(name)
+        inner = {**env, name: (var, INT)}
+        if filtered and ifs:
+            cond = _conj(*(self.expect(fn, c, inner, PROP) for c in ifs))
+            source = f"(List.filter (fun {var} => decide {cond}) {source})"
+        return source, inner, var
+
+    def items(self, fn: _Function, node: ast.expr, env: _Env) -> str:
+        """What `for x in <node>` iterates over: a `list[int]`, a `range`, or a
+        generator expression, as a Lean `List Int`."""
+        if isinstance(node, ast.GeneratorExp):
+            source, inner, var = self.generator(fn, node, env)
+            return f"(List.map (fun {var} => {self.expect(fn, node.elt, inner, INT)}) {source})"
+        code, typ = self.expr(fn, node, env)
+        if typ not in (LIST, RANGE):
+            raise self.fail(fn, node, "only a list[int], a range or a generator can be iterated")
+        return code
+
+    def compare(
+        self, fn: _Function, node: ast.AST, op: ast.cmpop, a: tuple[str, str], b: tuple[str, str]
+    ) -> str:
+        (lhs, ta), (rhs, tb) = a, b
+        if isinstance(op, (ast.In, ast.NotIn)) and ta == INT and tb in (LIST, RANGE):
+            return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
+        if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb == LIST:
+            return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        if type(op) in _COMPARE and ta == tb == INT:
+            return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        raise self.fail(
+            fn, node, "compare ints with <, <=, >, >=, ==, !=; lists with == and !=; `in` a list"
+        )
 
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
         match node:
@@ -699,7 +815,12 @@ class _Translator:
             case ast.UnaryOp(op=ast.Not(), operand=a):
                 return f"(¬{self.expect(fn, a, env, PROP)})", PROP
             case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
-                lhs, rhs = self.expect(fn, l, env, INT), self.expect(fn, r, env, INT)
+                lhs, typ = self.expr(fn, l, env)  # once: operands nest
+                if isinstance(op, ast.Add) and typ == LIST:
+                    return f"({lhs} ++ {self.expect(fn, r, env, LIST)})", LIST
+                if typ != INT:
+                    raise self.fail(fn, l, "expected an int")
+                rhs = self.expect(fn, r, env, INT)
                 return f"({lhs} {_ARITH[type(op)]} {rhs})", INT
             case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)) if (
                 not isinstance(k, bool) and k >= 0
@@ -726,14 +847,40 @@ class _Translator:
                 sep = " ∧ " if isinstance(op, ast.And) else " ∨ "
                 return "(" + sep.join(self.expect(fn, v, env, PROP) for v in values) + ")", PROP
             case ast.Compare(left=left, ops=ops, comparators=comparators):
-                terms, prev = [], self.expect(fn, left, env, INT)
-                for op, c in zip(ops, comparators):
-                    if type(op) not in _COMPARE:
-                        raise self.fail(fn, node, "only <, <=, >, >=, ==, != compare ints")
-                    nxt = self.expect(fn, c, env, INT)
-                    terms.append(f"{prev} {_COMPARE[type(op)]} {nxt}")
-                    prev = nxt
+                operands = [self.expr(fn, n, env) for n in [left, *comparators]]
+                terms = [
+                    self.compare(fn, node, op, operands[i], operands[i + 1])
+                    for i, op in enumerate(ops)
+                ]
                 return "(" + " ∧ ".join(terms) + ")", PROP
+            case ast.List(elts=elts, ctx=ast.Load()):
+                return (
+                    f"([{', '.join(self.expect(fn, e, env, INT) for e in elts)}] : List Int)",
+                    LIST,
+                )
+            case ast.ListComp(elt=elt):
+                source, inner, var = self.generator(fn, node, env)
+                return (
+                    f"(List.map (fun {var} => {self.expect(fn, elt, inner, INT)}) {source})",
+                    LIST,
+                )
+            case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi, step=None)):
+                self.helpers.add("«lilproof'clamp»")
+                xs = self.expect(fn, v, env, LIST)
+                start = "(0 : Int)" if lo is None else self.expect(fn, lo, env, INT)
+                if hi is None:
+                    self.helpers.add("«lilproof'drop»")
+                    return f"(«lilproof'drop» {xs} {start})", LIST
+                self.helpers.add("«lilproof'slice»")
+                return f"(«lilproof'slice» {xs} {start} {self.expect(fn, hi, env, INT)})", LIST
+            case ast.Subscript(slice=ast.Slice()):
+                raise self.fail(fn, node, "slices with a step are not supported")
+            case ast.Subscript(value=v, slice=i):
+                xs, typ = self.expr(fn, v, env)
+                if typ not in (LIST, RANGE):
+                    raise self.fail(fn, node, "only a list[int] or a range can be indexed")
+                self.helpers.update(("«lilproof'get»", "«lilproof'index»"))
+                return f"(«lilproof'get» {xs} {self.expect(fn, i, env, INT)})", INT
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 cond = self.expect(fn, test, env, PROP)
                 yes, typ = self.expr(fn, body, env)
@@ -756,9 +903,33 @@ class _Translator:
                 raise self.fail(fn, node, "implies takes two arguments")
             p, q = (self.expect(fn, a, env, PROP) for a in args)
             return f"({p} → {q})", PROP
+        if callee in (builtins.min, builtins.max) and len(args) == 1:
+            # Raises ValueError on an empty list, which `ok` rules out.
+            source = self.items(fn, args[0], env)
+            fold = "List.min?" if callee is builtins.min else "List.max?"
+            return f"(({fold} {source}).getD (0 : Int))", INT
+        if callee in (builtins.sum, builtins.len) and len(args) == 1:
+            source = self.items(fn, args[0], env)
+            if callee is builtins.sum:
+                return f"(List.sum {source})", INT
+            if isinstance(args[0], ast.GeneratorExp):
+                raise self.fail(fn, node, "a generator has no len()")
+            return f"(Int.ofNat (List.length {source}))", INT
+        if callee in (builtins.any, builtins.all) and len(args) == 1:
+            if not isinstance(args[0], (ast.GeneratorExp, ast.ListComp)):
+                raise self.fail(fn, node, f"{name} needs a comprehension of bools")
+            source, inner, var = self.generator(fn, args[0], env)
+            fold = "List.any" if callee is builtins.any else "List.all"
+            elt = self.expect(fn, args[0].elt, inner, PROP)
+            return f"(({fold} {source} (fun {var} => decide {elt})) = true)", PROP
+        if callee is builtins.range and 1 <= len(args) <= 2:
+            bounds = [self.expect(fn, a, env, INT) for a in args]
+            start, stop = ("(0 : Int)", *bounds) if len(bounds) == 1 else bounds
+            self.helpers.add("«lilproof'range»")
+            return f"(«lilproof'range» {start} {stop})", RANGE
         if callee is builtins.min or callee is builtins.max:
             if len(args) < 2:
-                raise self.fail(fn, node, f"{name} needs at least two int arguments")
+                raise self.fail(fn, node, f"{name} needs an iterable, or at least two ints")
             op = "Min.min" if callee is builtins.min else "Max.max"
             codes = [self.expect(fn, a, env, INT) for a in args]
             out = codes[-1]
@@ -779,12 +950,12 @@ class _Translator:
         codes = []
         for a, (_, typ) in zip(args, f.params):
             code = self.expect(fn, a, env, typ)
-            codes.append(code if typ == INT else f"(decide {code})")
+            codes.append(_as_value(code, typ))
         self.called_target |= callee is self.target
         self.define(f)
         call = " ".join([lean_name(f.name), *codes])
         call = f"({call})" if codes else call
-        return (call, INT) if f.returns == INT else (f"({call} = true)", PROP)
+        return _from_value(call, f.returns)
 
     def constant(self, fn: _Function, node: ast.AST, name: str) -> tuple[str, str]:
         """A module-level `NAME: Final = <int or bool literal>`, as its value.
@@ -881,14 +1052,11 @@ def _is_final(annotation: ast.expr) -> bool:
 
 def _param_env(params: tuple[tuple[str, str], ...]) -> _Env:
     """What each parameter's Python name refers to in Lean; `bool`s are Lean `Bool`s."""
-    return {
-        p: (lean_name(p), INT) if t == INT else (f"({lean_name(p)} = true)", PROP)
-        for p, t in params
-    }
+    return {p: _from_value(lean_name(p), t) for p, t in params}
 
 
 def _binders(params: tuple[tuple[str, str], ...]) -> str:
-    return " ".join(f"({lean_name(p)} : {'Int' if t == INT else 'Bool'})" for p, t in params)
+    return " ".join(f"({lean_name(p)} : {_LEAN_TYPES[t]})" for p, t in params)
 
 
 def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str | None) -> Program:
@@ -906,7 +1074,7 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     if not tr.called_target:
         raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
 
-    defs = tr.def_names
+    defs = [*tr.def_names, *sorted(tr.helpers)]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
     head = f"theorem {lean_name(thm.name)} :"

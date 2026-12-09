@@ -27,6 +27,19 @@ grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
 
+-- Python's list indexing and slicing (negative indices count from the end;
+-- slice bounds clamp) and `range`.
+def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+  (if i < 0 then i + Int.ofNat xs.length else i).toNat
+def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
+def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+  (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
+def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+  (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
+def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'range» (a b : Int) : List Int :=
+  (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
+
 def «is_leap» («year» : Int) : Bool :=
   (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
 

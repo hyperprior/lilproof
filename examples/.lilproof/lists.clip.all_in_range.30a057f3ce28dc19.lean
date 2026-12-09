@@ -27,13 +27,26 @@ grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
 
-def «abs_diff» («a» : Int) («b» : Int) : Int :=
-  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
+-- Python's list indexing and slicing (negative indices count from the end;
+-- slice bounds clamp) and `range`.
+def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+  (if i < 0 then i + Int.ofNat xs.length else i).toNat
+def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
+def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+  (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
+def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+  (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
+def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'range» (a b : Int) : List Int :=
+  (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-theorem «zero_exactly_for_equal_points» : ∀ («a» : Int) («b» : Int), (((«a» = «b») → ((«abs_diff» «a» «b») = (0 : Int))) ∧ ((«a» ≠ «b») → ((«abs_diff» «a» «b») > (0 : Int)))) := by
-  intro «a» «b»
-  grind [«abs_diff»]
+def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
+  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+
+theorem «all_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → ((List.all («clip» «xs» «lo» «hi») (fun «y'1» => decide («lo» ≤ «y'1» ∧ «y'1» ≤ «hi»))) = true)) := by
+  intro «xs» «lo» «hi»
+  grind [«clip»]
 
 end LilProof
 
-#print axioms LilProof.«zero_exactly_for_equal_points»
+#print axioms LilProof.«all_in_range»

@@ -27,13 +27,29 @@ grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
 
-def «abs_diff» («a» : Int) («b» : Int) : Int :=
-  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
+-- Python's list indexing and slicing (negative indices count from the end;
+-- slice bounds clamp) and `range`.
+def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+  (if i < 0 then i + Int.ofNat xs.length else i).toNat
+def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
+def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+  (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
+def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+  (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
+def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'range» (a b : Int) : List Int :=
+  (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-theorem «triangle_inequality» : ∀ («a» : Int) («b» : Int) («c» : Int), ((«abs_diff» «a» «c») ≤ ((«abs_diff» «a» «b») + («abs_diff» «b» «c»))) := by
-  intro «a» «b» «c»
-  grind [«abs_diff»]
+def «per_item» («total» : Int) («count» : Int) : Int :=
+  (Int.fdiv «total» «count»)
+
+def «per_item'ok» («total» : Int) («count» : Int) : Bool :=
+  (decide («count» ≠ 0))
+
+theorem «never_more_than_the_total» : ∀ («total» : Int) («count» : Int), (((decide (¬(¬((«total» ≥ (0 : Int)) ∧ («count» > (0 : Int)))) → ((«per_item'ok» «total» «count») = true)))) = true ∧ ((¬((«total» ≥ (0 : Int)) ∧ («count» > (0 : Int)))) ∨ ((«per_item» «total» «count») ≤ «total»))) := by
+  intro «total» «count»
+  grind [«per_item», «per_item'ok»]
 
 end LilProof
 
-#print axioms LilProof.«triangle_inequality»
+#print axioms LilProof.«never_more_than_the_total»

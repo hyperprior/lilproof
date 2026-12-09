@@ -88,8 +88,8 @@ the process never imported are left alone, so a deleted module's records are you
 
 ## What translates
 
-Functions whose parameters are annotated `int` or `bool` and which return `int` or `bool`,
-built from:
+Functions whose parameters are annotated `int`, `bool` or `list[int]` and which return one
+of those, built from:
 
 | Python | Lean |
 | --- | --- |
@@ -105,7 +105,12 @@ built from:
 | an `if` after which both branches may continue | the rest of the function as one local function, called from each branch |
 | `bool` parameters | `Bool` |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
-| calls to other such functions | `def`s returning `Int`, or `Bool` for `bool` functions |
+| calls to other such functions | `def`s returning `Int`, `Bool` or `List Int` |
+| `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` | `List Int` operations |
+| `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
+| `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
+| `min(xs)`, `max(xs)` | `List.min?`, `List.max?` |
+| `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
@@ -121,10 +126,12 @@ examples of each feature.
 
 ### Code that can raise
 
-`x // y` and `x % y` raise `ZeroDivisionError` when `y` is 0, where Lean would return 0.
-So a theorem that may divide by zero also claims that it never does: lilproof proves that
-evaluating the theorem raises nothing, following Python's short-circuiting, and then that it
-returns `True`. A theorem that raises on some input is false, and the counterexample says so:
+Some operations raise: `x // y` and `x % y` when `y` is 0 (`ZeroDivisionError`; Lean would
+return 0), `xs[i]` out of range (`IndexError`), `min` and `max` of an empty list
+(`ValueError`). So a theorem that may raise also claims that it never does: lilproof proves
+that evaluating the theorem raises nothing, following Python's short-circuiting, and then
+that it returns `True`. A theorem that raises on some input is false, and the
+counterexample says so:
 
 ```text
 ProofError: ratio.py:9: bounded: false: bounded(a=0, b=0) raises ZeroDivisionError

@@ -152,6 +152,25 @@ def facts() -> bool:
         and remainder(7, -2) == -1
         and remainder(-7, 2) == 1
         and 7 // -2 == -4
+        and last([1, 2, 3]) == 3
+        and [1, 2, 3][-3] == 1
+        and [1, 2, 3, 4][1:-1] == [2, 3]
+        and [1, 2, 3][-2:] == [2, 3]
+        and [1, 2, 3][5:] == []
+        and [1, 2, 3][:-5] == []
+        and sum(range(5)) == 10
+        and len(range(2, 7)) == 5
+        and len(range(7, 2)) == 0
+        and 3 in range(5)
+        and 5 not in range(5)
+        and range(3)[-1] == 2
+        and max([3, 9, 2]) == 9
+        and min(x * x for x in range(-3, 3)) == 0
+        and [1, 2] + [3] == [1, 2, 3]
+        and [x * 2 for x in range(3) if x != 1] == [0, 4]
+        and any(x > 2 for x in [1, 2, 3])
+        and not all(x > 2 for x in [1, 2, 3])
+        and sum(x for x in [1, -2, 3] if x > 0) == 4
     )
 
 
@@ -176,6 +195,37 @@ def test_a_theorem_that_can_raise_is_false():
 
 def test_a_guarded_division_proves():
     prove(guarded_quotient_times_divisor_at_most)(divide)
+
+
+def last(xs: list[int]) -> int:
+    return xs[-1]
+
+
+def last_is_an_element(xs: list[int]) -> bool:
+    return last(xs) in xs  # raises IndexError on []
+
+
+def test_indexing_an_empty_list_is_a_counterexample():
+    with pytest.raises(ProofError, match="raises IndexError") as e:
+        prove(last_is_an_element)(last)
+    assert e.value.counterexample["xs"] == []
+
+
+def clip_all(xs: list[int], lo: int, hi: int) -> list[int]:
+    return [max(lo, min(hi, x)) for x in xs]
+
+
+def clipped_values_are_in_range(xs: list[int], lo: int, hi: int) -> bool:
+    return implies(lo <= hi, all(lo <= y <= hi for y in clip_all(xs, lo, hi)))
+
+
+def clipping_keeps_the_length(xs: list[int], lo: int, hi: int) -> bool:
+    return len(clip_all(xs, lo, hi)) == len(xs)
+
+
+def test_list_comprehension_proofs():
+    prove(clipped_values_are_in_range)(clip_all)
+    prove(clipping_keeps_the_length)(clip_all)
 
 
 LIMIT: Final = 10

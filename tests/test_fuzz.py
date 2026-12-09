@@ -10,13 +10,14 @@ import textwrap
 from conftest import needs_lean
 
 from lilproof import _lean
-from lilproof._translate import NAMESPACE, translate
+from lilproof._translate import _HEADER, NAMESPACE, translate
 
 SEED = 0
 FUNCTIONS = 100
 INPUTS_PER_FUNCTION = 3
 PARAMS = ("x", "y", "z")  # ints
 FLAG = "flag"  # a bool parameter
+ITEMS = "items"  # a list[int] parameter
 MAX_GROWTH = 12  # characters of Lean per character of Python
 
 
@@ -27,6 +28,7 @@ class Generator:
         self.rng = rng
         self.int_helpers: list[str] = []
         self.bool_helpers: list[str] = []
+        self.list_helpers: list[str] = []
 
     def int_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
@@ -39,6 +41,7 @@ class Generator:
             return self.int_expr(names, depth - 1)
 
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
+        kinds += ["len", "sum", "index", "aggregate"]
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -61,7 +64,62 @@ class Generator:
                 return f"({sub()} if {self.bool_expr(names, depth - 1)} else {sub()})"
             case "call":
                 return f"{r.choice(self.int_helpers)}({self.call_args(names, depth - 1)})"
+            case "len":
+                return f"len({self.list_expr(names, depth - 1)})"
+            case "sum":
+                if r.random() < 0.5:
+                    return f"sum({self.iterable(names, depth - 1)})"
+                return f"sum({self.comprehension(names, depth - 1, 'int')})"
+            case "index":  # IndexError when out of range
+                return f"{self.list_expr(names, depth - 1)}[{sub()}]"
+            case "aggregate":  # ValueError when empty
+                source = r.choice(
+                    [self.list_expr(names, depth - 1), self.comprehension(names, depth - 1, "int")]
+                )
+                return f"{r.choice(['min', 'max'])}({source})"
         raise AssertionError
+
+    def list_expr(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if depth <= 0 or r.random() < 0.3:
+            if r.random() < 0.6:
+                return ITEMS
+            n = r.randint(0, 3)
+            return "[" + ", ".join(self.int_expr(names, 0) for _ in range(n)) + "]"
+        kinds = ["concat", "slice", "comprehension"]
+        if self.list_helpers:
+            kinds.append("call")
+        match r.choice(kinds):
+            case "concat":
+                return f"({self.list_expr(names, depth - 1)} + {self.list_expr(names, depth - 1)})"
+            case "slice":
+                lo, hi = (r.choice(["", self.int_expr(names, 1)]) for _ in range(2))
+                return f"{self.list_expr(names, depth - 1)}[{lo}:{hi}]"
+            case "comprehension":
+                return "[" + self.comprehension(names, depth - 1, "int") + "]"
+            case "call":
+                return f"{r.choice(self.list_helpers)}({self.call_args(names, depth - 1)})"
+        raise AssertionError
+
+    def iterable(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if r.random() < 0.3:
+            # Small bounds: Python and Lean both materialize the range.
+            bounds = [
+                r.choice([str(r.randint(-3, 6)), f"({self.int_expr(names, 1)} % 7)"])
+                for _ in range(r.randint(1, 2))
+            ]
+            return f"range({', '.join(bounds)})"
+        return self.list_expr(names, depth)
+
+    def comprehension(self, names: list[str], depth: int, element: str) -> str:
+        """`<element> for v in <iterable> [if <cond>]`, without brackets."""
+        inner = [*names, "v"]
+        elt = self.int_expr(inner, depth) if element == "int" else self.bool_expr(inner, depth)
+        out = f"{elt} for v in {self.iterable(names, depth)}"
+        if self.rng.random() < 0.5:
+            out += f" if {self.bool_expr(inner, max(depth - 1, 0))}"
+        return out
 
     def bool_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
@@ -78,7 +136,7 @@ class Generator:
         def sub() -> str:
             return self.bool_expr(names, depth - 1)
 
-        kinds = ["andor", "not", "implies", "ifexp"]
+        kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq"]
         if self.bool_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -93,15 +151,28 @@ class Generator:
                 return f"({sub()} if {sub()} else {sub()})"
             case "call":
                 return f"{r.choice(self.bool_helpers)}({self.call_args(names, depth - 1)})"
+            case "in":
+                op = r.choice(["in", "not in"])
+                return f"({self.int_expr(names, depth - 1)} {op} {self.iterable(names, depth - 1)})"
+            case "anyall":
+                comprehension = self.comprehension(names, depth - 1, "bool")
+                return f"{r.choice(['any', 'all'])}({comprehension})"
+            case "list_eq":
+                op = r.choice(["==", "!="])
+                return (
+                    f"({self.list_expr(names, depth - 1)} {op} {self.list_expr(names, depth - 1)})"
+                )
         raise AssertionError
 
     def call_args(self, names: list[str], depth: int) -> str:
         ints = [self.int_expr(names, depth) for _ in PARAMS]
-        return ", ".join([*ints, self.bool_expr(names, depth)])
+        return ", ".join([*ints, self.bool_expr(names, depth), self.list_expr(names, depth)])
 
     def expr(self, returns: str, names: list[str], depth: int) -> str:
         if returns == "int":
             return self.int_expr(names, depth)
+        if returns == "list[int]":
+            return self.list_expr(names, depth)
         return self.bool_expr(names, depth)
 
     def block(self, returns: str, names: list[str], level: int = 0) -> list[str]:
@@ -149,7 +220,7 @@ class Generator:
 
     def function(self, name: str, returns: str) -> str:
         body = self.block(returns, list(PARAMS))
-        params = ", ".join([*(f"{p}: int" for p in PARAMS), f"{FLAG}: bool"])
+        params = ", ".join([*(f"{p}: int" for p in PARAMS), f"{FLAG}: bool", f"{ITEMS}: list[int]"])
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
 
 
@@ -157,10 +228,11 @@ def _module(tmp_path, rng: random.Random):
     gen = Generator(rng)
     functions = []
     for i in range(FUNCTIONS):
-        returns = "int" if rng.random() < 0.7 else "bool"
+        returns = rng.choices(["int", "bool", "list[int]"], weights=[6, 3, 2])[0]
         name = f"f{i}"
         functions.append(gen.function(name, returns))
-        (gen.int_helpers if returns == "int" else gen.bool_helpers).append(name)
+        helpers = {"int": gen.int_helpers, "bool": gen.bool_helpers, "list[int]": gen.list_helpers}
+        helpers[returns].append(name)
     source = (
         "from typing import Final\n\nfrom lilproof import implies\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
@@ -179,9 +251,11 @@ def _value(v: object) -> str:
     return f"({v})" if isinstance(v, int) and v < 0 else str(v)
 
 
-def _lean_value(v: int | bool) -> str:
+def _lean_value(v: int | bool | list[int]) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, list):
+        return f"([{', '.join(map(_lean_value, v))}] : List Int)"
     return f"({v} : Int)"
 
 
@@ -199,14 +273,15 @@ def test_lean_computes_what_python_computes(tmp_path):
         for _ in range(INPUTS_PER_FUNCTION * 3):
             if len(facts) == INPUTS_PER_FUNCTION:
                 break
-            args = [
+            args: list[object] = [
                 rng.choice([rng.randint(-2, 2), rng.randint(-12, 12), rng.randint(-(10**6), 10**6)])
                 for _ in PARAMS
             ]
             args.append(rng.choice([True, False]))
+            args.append([rng.randint(-5, 5) for _ in range(rng.choice([0, 1, 2, 3, 5]))])
             try:
                 result = f(*args)
-            except ZeroDivisionError:
+            except (ZeroDivisionError, IndexError, ValueError):
                 ok_call = " ".join([f"«{name}'ok»", *map(_lean_value, args)])
                 raising.append((name, f"example : ({ok_call}) = false := by decide +kernel"))
                 continue
@@ -225,12 +300,7 @@ def test_lean_computes_what_python_computes(tmp_path):
 
     # Merge every program into one file; helpers shared between them appear once.
     seen: set[str] = set()
-    lines = [
-        "set_option linter.unusedVariables false",
-        "set_option synthInstance.maxSize 4096",
-        f"namespace {NAMESPACE}",
-        "",
-    ]
+    lines = [*_HEADER.splitlines(), ""]
     owners: list[tuple[int, str]] = []  # (first Lean line, Python function)
     for name in theorems:
         program = translate(getattr(module, name), getattr(module, f"t_{name}"), "decide +kernel")
