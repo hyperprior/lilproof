@@ -1,5 +1,3 @@
-import sys
+from ._cli import app
 
-from ._cli import main
-
-sys.exit(main())
+app(prog_name="lilproof")

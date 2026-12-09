@@ -5,7 +5,9 @@ description = "Prove properties of Python functions in Lean 4"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "typer>=0.29.1",
+]
 authors = [{ name = "hyperprior" }]
 keywords = ["lean", "lean4", "proof", "verification", "formal-methods"]
 classifiers = [
@@ -19,7 +21,7 @@ classifiers = [
 Repository = "https://github.com/hyperprior/lilproof"
 
 [project.scripts]
-lilproof = "lilproof._cli:main"
+lilproof = "lilproof._cli:app"
 
 [dependency-groups]
 dev = [

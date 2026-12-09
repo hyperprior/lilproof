@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import argparse
 import importlib
 import re
 import sys
 import traceback
 from importlib import resources
 from pathlib import Path
+from typing import Annotated
+
+import typer
 
 from . import _prove
 from ._lean import LeanNotFound
@@ -19,37 +21,50 @@ _SKIP = {"__pycache__", "node_modules", "site-packages", "venv", "build", "dist"
 # A module that registers proofs at import: `@prove(` or `prove(` starting a line.
 _PROVES = re.compile(r"^\s*@(?:\w+\.)?prove\(|^(?:\w+\.)?prove\(", re.MULTILINE)
 
+app = typer.Typer(
+    name="lilproof",
+    help="Prove Python functions in Lean 4.",
+    no_args_is_help=True,
+    add_completion=False,
+    rich_markup_mode=None,  # plain help, rewrapped to the terminal
+)
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="lilproof", description="Prove Python functions in Lean 4."
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(
-        "guide", help="print how to use lilproof, written for coding agents (Markdown)"
-    )
-    check = commands.add_parser(
-        "check",
-        help="prove every @prove in the given files and directories, recording each proof",
-        description="Import every module under PATHS that uses @prove, and prove what it claims: "
-        "a proof whose .lilproof/ record matches is reused, any other runs in Lean and is "
-        "recorded. Exits 1 if any proof fails.",
-    )
-    check.add_argument("paths", nargs="*", default=["."], type=Path, metavar="PATHS")
-    mode = check.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--frozen",
-        action="store_true",
-        help="for CI: run Lean on every proof, require each to be recorded, list unused records",
-    )
-    mode.add_argument(
-        "--prune", action="store_true", help="also delete records no proof used (if all pass)"
-    )
-    args = parser.parse_args(argv)
-    if args.command == "guide":
-        sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text("utf-8"))
-        return 0
-    return _check(args.paths, frozen=args.frozen, prune=args.prune)
+
+@app.command()
+def guide() -> None:
+    """Print how to use lilproof, written for coding agents (Markdown)."""
+    sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text("utf-8"))
+
+
+@app.command()
+def check(
+    paths: Annotated[
+        list[Path] | None,
+        typer.Argument(help="Files and directories to search; default: the current directory."),
+    ] = None,
+    frozen: Annotated[
+        bool,
+        typer.Option(
+            "--frozen",
+            help="For CI: run Lean on every proof, require each to be recorded, list unused "
+            "records.",
+        ),
+    ] = False,
+    prune: Annotated[
+        bool,
+        typer.Option(
+            "--prune", help="Also delete records no proof used (when every proof passes)."
+        ),
+    ] = False,
+) -> None:
+    """Import every module under PATHS that uses @prove, and prove what it claims.
+
+    A proof whose .lilproof/ record matches is reused; any other runs in Lean and is
+    recorded. Exits 1 if any proof fails or a module cannot be imported.
+    """
+    if frozen and prune:
+        raise typer.BadParameter("--frozen and --prune cannot be combined")
+    raise typer.Exit(_check(paths or [Path()], frozen=frozen, prune=prune))
 
 
 def _check(paths: list[Path], *, frozen: bool, prune: bool) -> int:
