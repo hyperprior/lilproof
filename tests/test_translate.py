@@ -41,10 +41,14 @@ def loop_with_else(x: int) -> int:
     return x
 
 
-def recursive(x: int) -> int:
+def ping(x: int) -> int:
     if x <= 0:
         return 0
-    return recursive(x - 1)
+    return pong(x - 1)
+
+
+def pong(x: int) -> int:
+    return ping(x)
 
 
 def uses_global(x: int) -> int:
@@ -239,7 +243,7 @@ TARGET = None
         (while_loop, "`while` loops"),
         (loop_with_break, "`break`"),
         (loop_with_else, "without `else`"),
-        (recursive, "recursion"),
+        (pong, "recursion through other functions"),
         (uses_global, "`Final` module constants"),
         (maybe_unassigned, "may be unassigned"),
         (falls_off_the_end, "not every path returns"),

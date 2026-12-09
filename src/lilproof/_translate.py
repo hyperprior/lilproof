@@ -210,13 +210,18 @@ class Program:
 
     def origin_of_line(self, line: int) -> Origin:
         """The Python origin of a 1-based line of `source`."""
+        d = self.declaration_of_line(line)
+        return self.origin if d is None else d.origin
+
+    def declaration_of_line(self, line: int) -> Declaration | None:
+        """The declaration a 1-based line of `source` is in, if any."""
         start = _PREAMBLE.count("\n") + 2  # the first line after the preamble's blank line
         for d in self.declarations:
             size = d.text.count("\n") + 1  # the declaration and the blank line after it
             if line < start + size:
-                return d.origin
+                return d
             start += size
-        return self.origin
+        return None
 
 
 # Locals the Python assigns but never reads would each draw a warning;
@@ -243,6 +248,8 @@ theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
 grind_pattern «lilproof'mul_self_nonneg» => a * a
 theorem «lilproof'mul_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a * b := Int.mul_nonneg
 grind_pattern «lilproof'mul_nonneg» => a * b
+theorem «lilproof'mul_pos» (a b : Int) : 0 < a → 0 < b → 0 < a * b := Int.mul_pos
+grind_pattern «lilproof'mul_pos» => a * b
 theorem «lilproof'mul_nonpos» (a b : Int) : 0 ≤ a → b ≤ 0 → a * b ≤ 0 :=
   Int.mul_nonpos_of_nonneg_of_nonpos
 grind_pattern «lilproof'mul_nonpos» => a * b
@@ -410,6 +417,33 @@ theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited 
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
   exact List.getElem_idxOf hlt
 grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs (Int.ofNat (List.idxOf x xs))
+-- Termination of recursive functions: Lean measures each argument by `sizeOf`.
+-- For an `Int` that is about its absolute value; a sublist is no larger than
+-- its list, and smaller when it is shorter.
+theorem «lilproof'sizeOf_int» (x : Int) :
+    sizeOf x = if 0 ≤ x then x.toNat + 1 else x.natAbs := by
+  cases x with
+  | ofNat n => simp only [Int.ofNat.sizeOf_spec, sizeOf_nat]; simp; omega
+  | negSucc n => simp only [Int.negSucc.sizeOf_spec, sizeOf_nat]; simp; omega
+grind_pattern «lilproof'sizeOf_int» => sizeOf x
+theorem «lilproof'sizeOf_sublist» {{α : Type}} [SizeOf α] {{l xs : List α}} (h : l.Sublist xs) :
+    sizeOf l ≤ sizeOf xs ∧ (l.length < xs.length → sizeOf l < sizeOf xs) := by
+  induction h with
+  | slnil => simp
+  | cons a _ ih => simp only [List.cons.sizeOf_spec]; constructor <;> intros <;> omega
+  | cons_cons a _ ih =>
+    simp only [List.cons.sizeOf_spec, List.length_cons]
+    constructor
+    · omega
+    · intro h; have := ih.2 (by omega); omega
+theorem «lilproof'sizeOf_slice» {{α : Type}} [SizeOf α] (xs : List α) (a b : Int) :
+    («lilproof'slice» xs a b).length < xs.length → sizeOf («lilproof'slice» xs a b) < sizeOf xs :=
+  («lilproof'sizeOf_sublist» ((List.drop_sublist _ _).trans (List.take_sublist _ _))).2
+grind_pattern «lilproof'sizeOf_slice» => sizeOf («lilproof'slice» xs a b)
+theorem «lilproof'sizeOf_drop» {{α : Type}} [SizeOf α] (xs : List α) (a : Int) :
+    («lilproof'drop» xs a).length < xs.length → sizeOf («lilproof'drop» xs a) < sizeOf xs :=
+  («lilproof'sizeOf_sublist» (List.drop_sublist _ _)).2
+grind_pattern «lilproof'sizeOf_drop» => sizeOf («lilproof'drop» xs a)
 """
 
 # The header as a Lean module, compiled once per Lean release (see
@@ -735,6 +769,9 @@ class _Translator:
         # (a Prop), rather than to what it returns.
         self.ok_mode = False
         self.helpers: set[str] = set()  # header defs the generated code uses
+        self.defining: set[types.FunctionType] = set()  # functions `define` is emitting
+        self.recursed: set[types.FunctionType] = set()  # of those, the ones calling themselves
+        self.recursive: list[str] = []  # Lean names of recursive defs, for the default proof
 
     def function(self, fn: object) -> _Function:
         # A function wrapped by `requires` is translated as itself, with its
@@ -787,7 +824,7 @@ class _Translator:
     def translate(self, fn: _Function, env: _Env, wrap: Callable[[str], str] = str) -> str:
         """`fn`'s body as one Lean term; `wrap` is applied to each returned value."""
         if fn.obj in self.stack:
-            raise Unsupported(f"{fn.origin}: recursion is not supported")
+            raise Unsupported(f"{fn.origin}: recursion through other functions is not supported")
         self.stack.append(fn.obj)
         # Fresh names are numbered per declaration, so a function's Lean text
         # does not depend on what else is being translated.
@@ -803,30 +840,49 @@ class _Translator:
 
         A `bool` function returns a Lean `Bool`, the `decide` of its statement,
         so a call to it can stand in an `if` condition. A function that can
-        raise (see `partial`) also gets `«f'ok»`: whether a call returns."""
+        raise (see `partial`) also gets `«f'ok»`: whether a call returns.
+
+        A function that calls itself is a recursive `def`: Lean must prove each
+        call's arguments smaller (by `sizeOf`, see the header) on the path to it."""
         if fn.obj in self.defs:
             return
         env = _param_env(fn.params)
+        self.defining.add(fn.obj)
+        self.recursed.discard(fn.obj)
         if fn.returns == PROP:
             body = self.translate(fn, env, lambda p: f"(decide {p})")
         else:
             body = self.translate(fn, env)
         typ = _lean_type(fn.returns)
         binders = f" {_binders(fn.params)}" if fn.params else ""
+        name = lean_name(fn.name)
         self.defs[fn.obj] = Declaration(
-            fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
+            fn.origin, f"def {name}{binders} : {typ} :=\n  {body}\n{self.termination(fn)}"
         )
-        self.def_names.append(lean_name(fn.name))
+        self.def_names.append(name)
+        if fn.obj in self.recursed:
+            self.recursive.append(name)
         if self.partial(fn):
+            self.recursed.discard(fn.obj)
             with self.mode(ok=True):
                 ok = self.translate(fn, env)
             if fn.requires is not None:
                 ok = _band(self.precondition(fn), ok)
             name = lean_name(f"{fn.name}'ok")
             self.defs[fn.obj, "ok"] = Declaration(
-                fn.origin, f"def {name}{binders} : Bool :=\n  {ok}\n"
+                fn.origin, f"def {name}{binders} : Bool :=\n  {ok}\n{self.termination(fn)}"
             )
             self.def_names.append(name)
+        self.defining.discard(fn.obj)
+
+    def termination(self, fn: _Function) -> str:
+        """The termination proof of `fn`'s def just translated, if it calls itself.
+        Unfolding the slicing helpers gives the lengths of `xs[1:]` and the like."""
+        if fn.obj not in self.recursed:
+            return ""
+        return (
+            "decreasing_by all_goals grind [«lilproof'drop», «lilproof'slice», «lilproof'clamp»]\n"
+        )
 
     def precondition(self, fn: _Function) -> str:
         """`fn`'s `requires` predicate applied to its parameters, as a `Bool`
@@ -855,7 +911,7 @@ class _Translator:
         positive literal, or calls a function that can raise."""
         if fn.obj not in self.partials:
             # An `int | None` may be used as an int, which raises on None.
-            # (Recursion is rejected elsewhere; the entry also guards against it.)
+            # (A recursive call finds this entry: it raises only if the rest can.)
             self.partials[fn.obj] = fn.requires is not None or any(t == OPT for _, t in fn.params)
             for node in (n for s in fn.body for n in ast.walk(s)):
                 if self.partials[fn.obj]:
@@ -1887,7 +1943,10 @@ class _Translator:
             code = self.expect(fn, a, env, typ)
             codes.append(_as_value(code, typ))
         self.called_target |= callee is self.target
-        self.define(f)
+        if f.obj in self.defining and self.stack[-1] is f.obj:
+            self.recursed.add(f.obj)  # `define` adds the termination proof
+        else:
+            self.define(f)
         call = " ".join([lean_name(f.name), *codes])
         call = f"({call})" if codes else call
         return _from_value(call, f.returns)
@@ -2031,10 +2090,12 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     defs = [*tr.def_names, *sorted(tr.helpers)]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
+        # Facts about whole lists often need induction on a list, and facts
+        # about a recursive function induction following its recursion.
         lists = [lean_name(p) for p, t in thm.params if isinstance(t, _ListOf)]
-        if lists:
-            # Facts about whole lists often need induction; try each list.
-            tries = [tactic, *(f"(induction {xs} <;> {tactic})" for xs in lists)]
+        tries = [tactic, *(f"(induction {xs} <;> {tactic})" for xs in lists)]
+        tries += [f"(fun_induction {f} <;> {tactic})" for f in tr.recursive]
+        if len(tries) > 1:
             tactic = "first | " + " | ".join(tries)
     head = f"theorem {lean_name(thm.name)} :"
     if thm.params:
