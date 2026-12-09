@@ -17,6 +17,7 @@ uv run python examples/clamp.py
 | [`lists.py`](lists.py) | `list[int]`, comprehensions, `all`, `len`, `max`: clipping proved for every list; `max([])` raises `ValueError` |
 | [`nulls.py`](nulls.py) | `int \| None`: cleaning missing ages, proved; arithmetic on a value that may be None raises `TypeError` |
 | [`orders.py`](orders.py) | frozen dataclasses as rows: pricing an order never goes negative, coupons only lower it |
+| [`ratios.py`](ratios.py) | `Fraction`: a mean stays between its inputs; min-max scaling lands in [0, 1] |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean

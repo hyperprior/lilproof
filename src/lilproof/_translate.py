@@ -12,6 +12,7 @@ import ast
 import builtins
 import contextlib
 import dataclasses
+import fractions
 import functools
 import inspect
 import itertools
@@ -32,7 +33,7 @@ class _ListOf(str):
 def _list(elem: str | None) -> _ListOf | None:
     """`list[elem]`, for elements lilproof can hold in a list: ints, `int | None`s,
     records and tuples. None for others (bools, nested lists)."""
-    if elem not in (INT, OPT) and not isinstance(elem, (_Record, _TupleOf)):
+    if elem not in (INT, OPT, FRAC) and not isinstance(elem, (_Record, _TupleOf)):
         return None
     typ = _ListOf(f"List {_lean_type(elem)}" if elem != OPT else f"List ({OPT})")
     typ.elem = elem
@@ -58,11 +59,12 @@ def _tuple_type(items: list[str | None]) -> _TupleOf | None:
 INT, PROP = "Int", "Prop"
 RANGE = "range"  # range(...): iterated like a list of ints, but no list operations
 OPT = "Option Int"  # int | None
+FRAC = "Rat"  # fractions.Fraction
 NAMESPACE = "LilProof"
 
 _TYPES = {"int": INT, "bool": PROP}
-_PYTHON = {INT: "int", PROP: "bool", RANGE: "range", OPT: "int | None"}
-_LEAN_TYPES = {INT: "Int", PROP: "Bool", RANGE: "List Int", OPT: "Option Int"}
+_PYTHON = {INT: "int", PROP: "bool", RANGE: "range", OPT: "int | None", FRAC: "Fraction"}
+_LEAN_TYPES = {INT: "Int", PROP: "Bool", RANGE: "List Int", OPT: "Option Int", FRAC: "Rat"}
 _NONE = "(none : Option Int)"
 
 
@@ -85,6 +87,12 @@ def _python(typ: str) -> str:
     if isinstance(typ, _TupleOf):
         return f"tuple[{', '.join(map(_python, typ.items))}]"
     return _PYTHON.get(typ) or typ.cls.__name__
+
+
+def _a(typ: str) -> str:
+    """`typ`'s Python name with its article: "an int", "a Fraction"."""
+    name = _python(typ)
+    return f"{'an' if name[0] in 'aeiou' else 'a'} {name}"
 
 
 LIST = _list(INT)  # list[int]
@@ -220,6 +228,66 @@ grind_pattern «lilproof'ediv_nonneg» => a / b
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
 grind_pattern «lilproof'some_getD» => x.getD 0
+-- A `Fraction` is a `Rat`; ints mixed in are cast. `grind`'s int and rational
+-- arithmetic are separate, so these relate an int's order and equalities to its
+-- cast's (against another cast or a numeral), and `Rat.floor` (`//`).
+theorem «lilproof'cast_le» (a b : Int) : a ≤ b ↔ (a : Rat) ≤ (b : Rat) :=
+  Rat.intCast_le_intCast.symm
+grind_pattern «lilproof'cast_le» => (a : Rat), (b : Rat)
+theorem «lilproof'cast_eq» (a b : Int) : a = b ↔ (a : Rat) = (b : Rat) :=
+  Rat.intCast_inj.symm
+grind_pattern «lilproof'cast_eq» => (a : Rat), (b : Rat)
+theorem «lilproof'lit» (n : Nat) : (OfNat.ofNat n : Rat) = (((n : Int)) : Rat) :=
+  (Rat.intCast_ofNat (a := n)).symm
+theorem «lilproof'neg_lit» (n : Nat) : -(OfNat.ofNat n : Rat) = ((-(n : Int) : Int) : Rat) := by
+  rw [«lilproof'lit»]; exact (Rat.intCast_neg _).symm
+theorem «lilproof'cast_le_lit» (a : Int) (n : Nat) :
+    (a ≤ n ↔ (a : Rat) ≤ (OfNat.ofNat n : Rat)) ∧ ((n : Int) ≤ a ↔ (OfNat.ofNat n : Rat) ≤ a) ∧
+      (a = n ↔ (a : Rat) = (OfNat.ofNat n : Rat)) := by
+  rw [«lilproof'lit»]
+  exact ⟨Rat.intCast_le_intCast.symm, Rat.intCast_le_intCast.symm, Rat.intCast_inj.symm⟩
+grind_pattern «lilproof'cast_le_lit» => (a : Rat), (OfNat.ofNat n : Rat)
+theorem «lilproof'cast_le_neg_lit» (a : Int) (n : Nat) :
+    (a ≤ -(n : Int) ↔ (a : Rat) ≤ -(OfNat.ofNat n : Rat)) ∧
+      (-(n : Int) ≤ a ↔ -(OfNat.ofNat n : Rat) ≤ a) ∧
+      (a = -(n : Int) ↔ (a : Rat) = -(OfNat.ofNat n : Rat)) := by
+  rw [«lilproof'neg_lit»]
+  exact ⟨Rat.intCast_le_intCast.symm, Rat.intCast_le_intCast.symm, Rat.intCast_inj.symm⟩
+grind_pattern «lilproof'cast_le_neg_lit» => (a : Rat), -(OfNat.ofNat n : Rat)
+theorem «lilproof'cast_add» (a b : Int) : ((a + b : Int) : Rat) = (a : Rat) + (b : Rat) :=
+  Rat.intCast_add a b
+grind_pattern «lilproof'cast_add» => ((a + b : Int) : Rat)
+theorem «lilproof'cast_mul» (a b : Int) : ((a * b : Int) : Rat) = (a : Rat) * (b : Rat) :=
+  Rat.intCast_mul a b
+grind_pattern «lilproof'cast_mul» => ((a * b : Int) : Rat)
+theorem «lilproof'floor» (x : Rat) : (x.floor : Rat) ≤ x ∧ x < (x.floor : Rat) + 1 := by
+  refine ⟨Rat.floor_le x, ?_⟩
+  have := Rat.lt_floor_add_one x
+  simpa [Rat.intCast_add] using this
+grind_pattern «lilproof'floor» => x.floor
+-- Dividing by a positive rational: its sign, and whether it is at most 1.
+theorem «lilproof'div_sign» (a b : Rat) : 0 < b → (0 ≤ a / b ↔ 0 ≤ a) ∧ (a / b ≤ 1 ↔ a ≤ b) := by
+  intro hb
+  constructor
+  · have := Rat.div_lt_iff (a := a) (c := 0) hb
+    constructor
+    · intro h; apply Classical.byContradiction; intro hn
+      have : a / b < 0 := this.mpr (by rw [Rat.zero_mul]; exact Rat.not_le.mp hn)
+      exact absurd h (Rat.not_le.mpr this)
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mp (Rat.not_le.mp hn)
+      rw [Rat.zero_mul] at this
+      exact absurd h (Rat.not_le.mpr this)
+  · have := Rat.lt_div_iff (a := 1) (b := a) hb
+    constructor
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mpr (by rw [Rat.one_mul]; exact Rat.not_le.mp hn)
+      exact absurd h (Rat.not_le.mpr this)
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mp (Rat.not_le.mp hn)
+      rw [Rat.one_mul] at this
+      exact absurd h (Rat.not_le.mpr this)
+grind_pattern «lilproof'div_sign» => a / b
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -353,6 +421,10 @@ def _type(annotation: ast.expr | None, scope: dict[str, object]) -> str | None:
             return _tuple_type([_type(e, scope) for e in elts])  # `...` is not a type here
         case ast.Subscript(value=ast.Name(id="tuple"), slice=elem):
             return _tuple_type([_type(elem, scope)])
+        case ast.Attribute(value=ast.Name(id=module), attr="Fraction") if (
+            scope.get(module) is fractions
+        ):
+            return FRAC
         case (
             ast.BinOp(left=ast.Name(id="int"), op=ast.BitOr(), right=ast.Constant(value=None))
             | ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=ast.Name(id="int"))
@@ -369,6 +441,8 @@ def _runtime_type(t: object) -> str | None:
     """The type a runtime annotation (a record's field type) stands for."""
     if t is int or t is bool:
         return INT if t is int else PROP
+    if t is fractions.Fraction:
+        return FRAC
     origin, args = typing.get_origin(t), typing.get_args(t)
     if origin is list and len(args) == 1:
         return _list(_runtime_type(args[0]))
@@ -471,13 +545,14 @@ def _literal_int(node: ast.expr) -> int | None:
 
 
 def _partial_op(node: ast.AST) -> bool:
-    """`a // b` or `a % b` where `b` is not a positive literal: raises when `b` is 0."""
+    """`a / b`, `a // b` or `a % b` where `b` is not a positive literal: raises
+    when `b` is 0. (`/` is translated only for `Fraction`s.)"""
     match node:
-        case ast.BinOp(op=ast.FloorDiv() | ast.Mod(), right=ast.Constant(value=int() as k)) if (
-            not isinstance(k, bool) and k > 0
-        ):
+        case ast.BinOp(
+            op=ast.Div() | ast.FloorDiv() | ast.Mod(), right=ast.Constant(value=int() as k)
+        ) if not isinstance(k, bool) and k > 0:
             return False
-        case ast.BinOp(op=ast.FloorDiv() | ast.Mod()):
+        case ast.BinOp(op=ast.Div() | ast.FloorDiv() | ast.Mod()):
             return True
     return False
 
@@ -645,6 +720,8 @@ class _Translator:
                         continue  # reported when the call is translated
                     if callee in (builtins.min, builtins.max) and len(node.args) == 1:
                         self.partials[fn.obj] = True  # ValueError on an empty list
+                    elif callee is fractions.Fraction and len(node.args) == 2:
+                        self.partials[fn.obj] = True  # ZeroDivisionError
                     elif isinstance(callee, types.FunctionType) and callee is not implies:
                         f = self.function(callee)
                         self.partials[fn.obj] = f.returns == OPT or self.partial(f)
@@ -725,7 +802,7 @@ class _Translator:
                         raise self.fail(
                             fn,
                             s,
-                            f"can unpack only a tuple of {len(targets)}, not a {_python(typ)}",
+                            f"can unpack only a tuple of {len(targets)}, not {_a(typ)}",
                         )
                     decl, (whole, _) = self.let("tuple", code, typ)
                     decls, inner = [decl], dict(env)
@@ -1003,20 +1080,44 @@ class _Translator:
         if actual == INT and typ == OPT:
             return f"(some {code})"
         if actual != typ:
-            want = {INT: "an int", PROP: "a bool"}.get(typ, f"a {_python(typ)}")
-            raise self.fail(fn, node, f"expected {want}, not a {_python(actual)}")
+            raise self.fail(fn, node, f"expected {_a(typ)}, not {_a(actual)}")
         return code
 
     def as_int(self, fn: _Function, node: ast.expr, env: _Env) -> str:
         """`node` used where Python needs an int (arithmetic, ordering, indexing,
         `min`, `range`...), which raises TypeError on None: an `int | None` is
         read as its int, and `ok` requires it not to be None (see `int_ok`)."""
+        return self.number(fn, node, env, rat=False)
+
+    def number(self, fn: _Function, node: ast.expr, env: _Env, *, rat: bool) -> str:
+        """`node` as an operand of int arithmetic (`as_int`), or with `rat` of
+        `Fraction` arithmetic, into which ints are cast as Python converts them.
+        The cast is pushed through int `+ - * **` to the leaves (it commutes
+        with them), so `grind` sees one linear problem over the rationals."""
         code, actual = self.expr(fn, node, env)
+        if rat and actual == INT:
+            match node:
+                case ast.Constant(value=int() as v):
+                    return f"({v} : Rat)"
+                case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
+                    a, b = (self.number(fn, n, env, rat=True) for n in (l, r))
+                    return f"({a} {_ARITH[type(op)]} {b})"
+                case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)):
+                    return f"({self.number(fn, l, env, rat=True)} ^ {k})"
+                case ast.UnaryOp(op=ast.USub(), operand=a):
+                    return f"(-{self.number(fn, a, env, rat=True)})"
         if actual == OPT:
-            return f"(Option.getD {code} 0)"
-        if actual != INT:
-            raise self.fail(fn, node, f"expected an int, not a {_python(actual)}")
-        return code
+            code, actual = f"(Option.getD {code} 0)", INT
+        if actual == INT:
+            return f"(({code} : Int) : Rat)" if rat else code
+        if actual == FRAC and rat:
+            return code
+        want = "an int or a Fraction" if rat else "an int"
+        raise self.fail(fn, node, f"expected {want}, not {_a(actual)}")
+
+    def numeric(self, fn: _Function, nodes: list[ast.expr], env: _Env) -> str:
+        """The type of arithmetic on `nodes`: `Fraction` if any is one, else int."""
+        return FRAC if any(self.expr(fn, n, env)[1] == FRAC for n in nodes) else INT
 
     def int_ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
         """When `node`, used as an int (`as_int`), raises nothing: it raises
@@ -1034,7 +1135,8 @@ class _Translator:
             case ast.UnaryOp(operand=a):
                 return self.int_ok(fn, a, env)
             case ast.BinOp(left=l, right=r) if _partial_op(node):
-                divisor = self.as_int(fn, r, env)
+                rat = self.numeric(fn, [l, r], env) == FRAC
+                divisor = self.number(fn, r, env, rat=rat)
                 return _conj(self.int_ok(fn, l, env), self.int_ok(fn, r, env), f"({divisor} ≠ 0)")
             case ast.BinOp(left=l, op=ast.Add(), right=r) if isinstance(
                 self.expr(fn, l, env)[1], _ListOf
@@ -1098,6 +1200,8 @@ class _Translator:
                 parts += [self.ok(fn, k.value, env) for k in keywords]
                 if callee in (builtins.min, builtins.max) and len(args) == 1:
                     parts.append(f"({self.items(fn, args[0], env)[0]} ≠ [])")  # else ValueError
+                if callee is fractions.Fraction and len(args) == 2:
+                    parts.append(f"({self.number(fn, args[1], env, rat=True)} ≠ 0)")
                 if isinstance(callee, types.FunctionType) and callee is not implies:
                     f = self.function(callee)
                     if self.partial(f):
@@ -1164,21 +1268,26 @@ class _Translator:
             raise self.fail(fn, node, "only a list, a range or a generator can be iterated")
         return code, typ.elem
 
-    def int_items(self, fn: _Function, node: ast.expr, env: _Env) -> str:
-        """`items`, which must be ints (for `sum`, `min`, `max`)."""
+    def numbers(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
+        """`items`, which must be ints or `Fraction`s (for `sum`, `min`, `max`),
+        and which of the two."""
         code, elem = self.items(fn, node, env)
-        if elem != INT:
-            raise self.fail(fn, node, f"expected ints, not {_python(elem)}s")
-        return code
+        if elem not in (INT, FRAC):
+            raise self.fail(fn, node, f"expected ints or Fractions, not {_python(elem)}s")
+        return code, elem
 
     def operands(self, fn: _Function, nodes: list[ast.expr], env: _Env) -> list[tuple[str, str]]:
-        """A comparison's operands; a `[]` takes the list type of one it is compared with."""
+        """A comparison's operands; a `[]` takes the list type of one it is
+        compared with, and ints compared with a `Fraction` are cast (`number`)."""
         out = [self.expr(fn, n, env) for n in nodes]
+        rat = any(t == FRAC for _, t in out)
         for i, n in enumerate(nodes):
             if isinstance(n, ast.List) and not n.elts:
                 near = [t for _, t in out[max(i - 1, 0) : i + 2] if isinstance(t, _ListOf)]
                 typ = next((t for t in near if t != LIST), LIST)
                 out[i] = (f"([] : {typ})", typ)
+            elif rat and out[i][1] == INT:
+                out[i] = (self.number(fn, n, env, rat=True), FRAC)
         return out
 
     def compare(
@@ -1229,12 +1338,19 @@ class _Translator:
             # None equals only None, and `==` never raises.
             lhs, rhs = (f"(some {c})" if t == INT else c for c, t in ((lhs, ta), (rhs, tb)))
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
-        if type(op) in _COMPARE and {ta, tb} <= {INT, OPT}:
-            # Ordering an `int | None` raises TypeError on None; `ok` rules it out.
-            lhs, rhs = (
-                f"(Option.getD {c} 0)" if t == OPT else c for c, t in ((lhs, ta), (rhs, tb))
-            )
-            return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        if (
+            type(op) in _COMPARE
+            and {ta, tb} <= {INT, OPT, FRAC}
+            and not (isinstance(op, (ast.Eq, ast.NotEq)) and OPT in (ta, tb))
+        ):
+            # Ordering an `int | None` raises TypeError on None; `ok` rules it
+            # out. Ints compared with a `Fraction` compare as rationals.
+            rat = FRAC in (ta, tb)
+            codes = []
+            for c, t in ((lhs, ta), (rhs, tb)):
+                c = f"(Option.getD {c} 0)" if t == OPT else c
+                codes.append(f"(({c} : Int) : Rat)" if rat and t != FRAC else c)
+            return f"{codes[0]} {_COMPARE[type(op)]} {codes[1]}"
         raise self.fail(
             fn,
             node,
@@ -1258,28 +1374,41 @@ class _Translator:
                 if name in fn.assigned:
                     raise self.fail(fn, node, "may be unassigned here")
                 return self.constant(fn, node, name)
-            case ast.UnaryOp(op=ast.USub(), operand=a):
-                return f"(-{self.as_int(fn, a, env)})", INT
-            case ast.UnaryOp(op=ast.UAdd(), operand=a):
-                return self.as_int(fn, a, env), INT
+            case ast.UnaryOp(op=ast.USub() | ast.UAdd() as op, operand=a):
+                typ = self.numeric(fn, [a], env)
+                x = self.number(fn, a, env, rat=typ == FRAC)
+                return (f"(-{x})" if isinstance(op, ast.USub) else x), typ
             case ast.UnaryOp(op=ast.Not(), operand=a):
                 return f"(¬{self.expect(fn, a, env, PROP)})", PROP
             case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
                 lhs, typ = self.expr(fn, l, env)  # once: operands nest
                 if isinstance(op, ast.Add) and isinstance(typ, _ListOf):
                     return f"({lhs} ++ {self.expect(fn, r, env, typ)})", typ
-                if typ == OPT:
-                    lhs = f"(Option.getD {lhs} 0)"  # None raises TypeError; see `ok`
-                elif typ != INT:
-                    raise self.fail(fn, l, f"expected an int, not a {_python(typ)}")
-                rhs = self.as_int(fn, r, env)
-                return f"({lhs} {_ARITH[type(op)]} {rhs})", INT
+                typ = self.numeric(fn, [l, r], env)
+                lhs, rhs = (self.number(fn, n, env, rat=typ == FRAC) for n in (l, r))
+                return f"({lhs} {_ARITH[type(op)]} {rhs})", typ
             case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)) if (
                 not isinstance(k, bool) and k >= 0
             ):
-                return f"({self.as_int(fn, l, env)} ^ {k})", INT
+                typ = self.numeric(fn, [l], env)
+                return f"({self.number(fn, l, env, rat=typ == FRAC)} ^ {k})", typ
             case ast.BinOp(op=ast.Pow()):
                 raise self.fail(fn, node, "the exponent must be a non-negative integer literal")
+            case ast.BinOp(left=l, op=ast.Div() | ast.FloorDiv() | ast.Mod() as op, right=r) if (
+                self.numeric(fn, [l, r], env) == FRAC
+            ):
+                # Exact division; `//` floors to an int and `%` is what remains,
+                # as `Fraction` defines them. A zero divisor raises; see `ok`.
+                a, b = (self.number(fn, n, env, rat=True) for n in (l, r))
+                if isinstance(op, ast.Div):
+                    return f"({a} / {b})", FRAC
+                if isinstance(op, ast.FloorDiv):
+                    return f"(Rat.floor ({a} / {b}))", INT
+                x, y = self.fresh("x"), self.fresh("y")
+                return (
+                    f"(let {x} := {a}; let {y} := {b}; {x} - {y} * ((Rat.floor ({x} / {y}) : Int) : Rat))",
+                    FRAC,
+                )
             case ast.BinOp(
                 left=l, op=ast.FloorDiv() | ast.Mod() as op, right=ast.Constant(value=int() as k)
             ) if not isinstance(k, bool) and k > 0:
@@ -1294,7 +1423,7 @@ class _Translator:
                 name = "Int.fdiv" if isinstance(op, ast.FloorDiv) else "Int.fmod"
                 return f"({name} {lhs} {rhs})", INT
             case ast.BinOp(op=ast.Div()):
-                raise self.fail(fn, node, "`/` produces a float; use `//`")
+                raise self.fail(fn, node, "`/` of ints produces a float; use `//` or `Fraction`")
             case ast.BoolOp(op=op, values=values):
                 sep = " ∧ " if isinstance(op, ast.And) else " ∨ "
                 return "(" + sep.join(self.expect(fn, v, env, PROP) for v in values) + ")", PROP
@@ -1368,6 +1497,14 @@ class _Translator:
                 return f"(if {cond} then {yes} else {no})", typ
             case ast.Attribute(value=v, attr=attr):
                 code, typ = self.expr(fn, v, env)
+                if typ == FRAC and attr in ("numerator", "denominator"):
+                    # Both normalized: lowest terms, positive denominator.
+                    part = (
+                        f"(Rat.num {code})"
+                        if attr == "numerator"
+                        else f"(Int.ofNat (Rat.den {code}))"
+                    )
+                    return part, INT
                 fields = dict(typ.fields) if isinstance(typ, _Record) else {}
                 if attr not in fields:
                     raise self.fail(fn, node, "only a record's fields can be read")
@@ -1392,6 +1529,13 @@ class _Translator:
         callee = self.resolve(fn, node, name)
         if isinstance(callee, type) and isinstance(rec := _runtime_type(callee), _Record):
             return self.construct(fn, node, rec, args, keywords, env)
+        if callee is fractions.Fraction and not keywords and 1 <= len(args) <= 2:
+            # `Fraction(a, b)` is `a / b`, raising ZeroDivisionError for 0 (see `ok`).
+            for a in args:
+                if self.expr(fn, a, env)[1] not in (INT, FRAC):
+                    raise self.fail(fn, a, "a Fraction is built from ints and Fractions")
+            parts = [self.number(fn, a, env, rat=True) for a in args]
+            return (parts[0] if len(parts) == 1 else f"({parts[0]} / {parts[1]})"), FRAC
         if keywords:
             raise self.fail(fn, node, "keyword arguments are only supported when building a record")
         if callee is implies:
@@ -1401,12 +1545,23 @@ class _Translator:
             return f"({p} → {q})", PROP
         if callee in (builtins.min, builtins.max) and len(args) == 1:
             # Raises ValueError on an empty list, which `ok` rules out.
-            source = self.int_items(fn, args[0], env)
+            source, elem = self.numbers(fn, args[0], env)
             fold = "List.min?" if callee is builtins.min else "List.max?"
-            return f"(({fold} {source}).getD (0 : Int))", INT
+            return f"(({fold} {source}).getD (0 : {elem}))", elem
+        if callee is builtins.sum and len(args) == 2:
+            # `start + x1 + x2 + ...`: of the start's type even when there are none.
+            source, elem = self.numbers(fn, args[0], env)
+            start, typ = self.expr(fn, args[1], env)
+            if typ != elem:
+                raise self.fail(fn, node, f"the start must be a {_python(elem)}, as the items are")
+            return f"({start} + List.sum {source})", elem
         if callee in (builtins.sum, builtins.len) and len(args) == 1:
             if callee is builtins.sum:
-                return f"(List.sum {self.int_items(fn, args[0], env)})", INT
+                source, elem = self.numbers(fn, args[0], env)
+                if elem == FRAC:
+                    # `sum([])` is the int 0, which divides as a float.
+                    raise self.fail(fn, node, "sum Fractions with a start: `sum(xs, Fraction(0))`")
+                return f"(List.sum {source})", INT
             if isinstance(args[0], ast.GeneratorExp):
                 raise self.fail(fn, node, "a generator has no len()")
             return f"(Int.ofNat (List.length {self.items(fn, args[0], env)[0]}))", INT
@@ -1425,18 +1580,25 @@ class _Translator:
         if callee is builtins.min or callee is builtins.max:
             if len(args) < 2:
                 raise self.fail(fn, node, f"{name} needs an iterable, or at least two ints")
+            # It returns one of its arguments, so they must have one type:
+            # an int returned in place of a Fraction would divide as a float.
+            kinds = {FRAC if self.expr(fn, a, env)[1] == FRAC else INT for a in args}
+            if len(kinds) > 1:
+                raise self.fail(fn, node, f"{name} of ints and Fractions mixed")
             op = "Min.min" if callee is builtins.min else "Max.max"
-            codes = [self.as_int(fn, a, env) for a in args]
+            typ = kinds.pop()
+            codes = [self.number(fn, a, env, rat=typ == FRAC) for a in args]
             out = codes[-1]
             for c in reversed(codes[:-1]):
                 out = f"({op} {c} {out})"
-            return out, INT
+            return out, typ
         if callee is builtins.abs:
             if len(args) != 1:
                 raise self.fail(fn, node, "abs takes one argument")
-            x = self.as_int(fn, args[0], env)
+            typ = self.numeric(fn, args, env)
+            x = self.number(fn, args[0], env, rat=typ == FRAC)
             v = self.fresh("abs")  # bound once: `x` may be large
-            return f"(let {v} := {x}; if {v} < 0 then (-{v}) else {v})", INT
+            return f"(let {v} := {x}; if {v} < 0 then (-{v}) else {v})", typ
         if not isinstance(callee, types.FunctionType):
             raise self.fail(fn, node, f"`{name}` is not a function lilproof can translate")
         f = self.function(callee)

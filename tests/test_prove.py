@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Final, NamedTuple
 
 import pytest
@@ -195,6 +196,14 @@ def flagged(xs: list[int]) -> list[tuple[int, bool]]:
     return [(x, x > 0) for x in xs]
 
 
+def mean(a: int, b: int) -> Fraction:
+    return Fraction(a + b, 2)
+
+
+def average(xs: list[Fraction]) -> Fraction:
+    return sum(xs, Fraction(0)) / len(xs)
+
+
 def fill_age(age: int | None) -> int:
     if age is None:
         return 0
@@ -314,9 +323,29 @@ def facts() -> bool:
     )
 
 
+def fraction_facts() -> bool:
+    return (
+        mean(1, 2) == Fraction(3, 2)
+        and Fraction(7, 2) // 1 == 3
+        and Fraction(-7, 2) // 1 == -4
+        and Fraction(-7, 2) % 2 == Fraction(1, 2)
+        and Fraction(6, -4).numerator == -3
+        and Fraction(6, -4).denominator == 2
+        and abs(Fraction(-1, 3)) == Fraction(1, 3)
+        and max(Fraction(1, 2), Fraction(1, 3)) == Fraction(1, 2)
+        and Fraction(7, 2) ** 2 == Fraction(49, 4)
+        and 3 < Fraction(7, 2) != 3
+        and Fraction(6, 2) == 3
+        and average([Fraction(1), Fraction(2)]) == Fraction(3, 2)
+        and min([Fraction(1), Fraction(-1, 3)]) == Fraction(-1, 3)
+    )
+
+
 def test_translation_agrees_with_python():
     assert facts()
     prove(facts, tactic="decide")(branches)
+    assert fraction_facts()
+    prove(fraction_facts, tactic="decide +kernel")(mean)  # `Rat`'s gcd needs the kernel
 
 
 def quotient_times_divisor_at_most(a: int, b: int) -> bool:
@@ -451,6 +480,23 @@ def test_tuples():
     prove(sorted_pair_is_ordered)(sorted_pair)
     with pytest.raises(ProofError, match="raises ZeroDivisionError"):
         prove(recombines_without_guard)(div_mod)
+
+
+def mean_is_between(a: int, b: int) -> bool:
+    return implies(a <= b, a <= mean(a, b) <= b)
+
+
+def average_is_non_negative(xs: list[Fraction]) -> bool:
+    if len(xs) == 0:
+        return True  # `implies` would still call `average`, which divides by 0
+    return average(xs) >= 0
+
+
+def test_fractions():
+    prove(mean_is_between)(mean)
+    with pytest.raises(ProofError, match="returns False") as e:
+        prove(average_is_non_negative)(average)
+    assert average(e.value.counterexample["xs"]) < 0
 
 
 LIMIT: Final = 10

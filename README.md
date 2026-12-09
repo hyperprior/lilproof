@@ -111,6 +111,7 @@ of those, built from:
 | calls to other such functions | `def`s taking and returning any of these types |
 | `list[int]`, `list[int \| None]`, lists of records or tuples; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
 | `tuple[int, bool, …]` (fixed size): `(a, b)`, `t[0]` (literal index), `a, b = …`, `==`, `x in (a, b)` | products `A × B`, projections |
+| `Fraction(a, b)`, `Fraction(a)`; `+ - * /`, `//`, `%`, `**`, comparisons, `abs`, `.numerator`, `.denominator`, with ints mixed in; `sum(xs, Fraction(0))` | `Rat`, ints cast into it |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
 | `min(xs)`, `max(xs)` (of ints) | `List.min?`, `List.max?` |
@@ -119,9 +120,11 @@ of those, built from:
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
-loosely: floats and `/`, `while` loops, recursion, module-level variables not declared `Final`,
-keyword arguments (except when building a record), truthiness of ints, and decorators between
-`@prove` and `def`.
+loosely: floats and `/` of ints, `while` loops, recursion, module-level variables not declared
+`Final`, keyword arguments (except when building a record), truthiness of ints, and decorators
+between `@prove` and `def`. Where an int and a `Fraction` could be swapped for each other
+(`max(1, Fraction(1, 2))` returns the int; `sum` of no `Fraction`s is the int 0), lilproof
+rejects the code: an int there would divide as a float.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.
@@ -132,7 +135,7 @@ examples of each feature.
 
 ### Code that can raise
 
-Some operations raise: `x // y` and `x % y` when `y` is 0 (`ZeroDivisionError`; Lean would
+Some operations raise: `x // y`, `x % y` and `Fraction` division when `y` is 0 (`ZeroDivisionError`; Lean would
 return 0), `xs[i]` out of range (`IndexError`), `min` and `max` of an empty list
 (`ValueError`), arithmetic or `<` on an `int | None` that is None (`TypeError`). So a theorem
 that may raise also claims that it never does: lilproof proves

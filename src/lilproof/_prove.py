@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import fractions
 import hashlib
 import itertools
 import math
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import INT, LIST, OPT, PROP, Program, _ListOf, _Record, _TupleOf, translate
+from ._translate import FRAC, INT, LIST, OPT, PROP, Program, _ListOf, _Record, _TupleOf, translate
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -273,6 +274,10 @@ _INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
 _BOOL_PROBES = (False, True)
 _LIST_PROBES = ((), (0,), (1,), (-1,), (2, -3), (-2, -2), (3, 1, 2), (0, 5, -5, 1))
 _OPTIONAL_PROBES = (None, 0, 1, -1, 2, -2, 7, -7)
+_FRACTION_PROBES = tuple(
+    fractions.Fraction(n, d)
+    for n, d in ((0, 1), (1, 1), (-1, 1), (1, 2), (-1, 2), (3, 2), (-3, 2), (2, 1), (1, 3), (-7, 4))
+)
 _SAMPLES = 24
 _BUDGET = 20_000
 
@@ -288,7 +293,13 @@ def _probes(typ: str) -> tuple[object, ...]:
         # Every element alone, then a few longer lists, repeats included.
         items = _probes(typ.elem)
         return ((), *((x,) for x in items), (items[0], items[0]), items[1:4], items[-3:])
-    return {INT: _INT_PROBES, LIST: _LIST_PROBES, OPT: _OPTIONAL_PROBES, PROP: _BOOL_PROBES}[typ]
+    return {
+        INT: _INT_PROBES,
+        LIST: _LIST_PROBES,
+        OPT: _OPTIONAL_PROBES,
+        PROP: _BOOL_PROBES,
+        FRAC: _FRACTION_PROBES,
+    }[typ]
 
 
 def _combinations(pools: list[tuple[object, ...]]) -> tuple[tuple[object, ...], ...]:

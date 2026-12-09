@@ -30,6 +30,66 @@ grind_pattern «lilproof'ediv_nonneg» => a / b
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
 grind_pattern «lilproof'some_getD» => x.getD 0
+-- A `Fraction` is a `Rat`; ints mixed in are cast. `grind`'s int and rational
+-- arithmetic are separate, so these relate an int's order and equalities to its
+-- cast's (against another cast or a numeral), and `Rat.floor` (`//`).
+theorem «lilproof'cast_le» (a b : Int) : a ≤ b ↔ (a : Rat) ≤ (b : Rat) :=
+  Rat.intCast_le_intCast.symm
+grind_pattern «lilproof'cast_le» => (a : Rat), (b : Rat)
+theorem «lilproof'cast_eq» (a b : Int) : a = b ↔ (a : Rat) = (b : Rat) :=
+  Rat.intCast_inj.symm
+grind_pattern «lilproof'cast_eq» => (a : Rat), (b : Rat)
+theorem «lilproof'lit» (n : Nat) : (OfNat.ofNat n : Rat) = (((n : Int)) : Rat) :=
+  (Rat.intCast_ofNat (a := n)).symm
+theorem «lilproof'neg_lit» (n : Nat) : -(OfNat.ofNat n : Rat) = ((-(n : Int) : Int) : Rat) := by
+  rw [«lilproof'lit»]; exact (Rat.intCast_neg _).symm
+theorem «lilproof'cast_le_lit» (a : Int) (n : Nat) :
+    (a ≤ n ↔ (a : Rat) ≤ (OfNat.ofNat n : Rat)) ∧ ((n : Int) ≤ a ↔ (OfNat.ofNat n : Rat) ≤ a) ∧
+      (a = n ↔ (a : Rat) = (OfNat.ofNat n : Rat)) := by
+  rw [«lilproof'lit»]
+  exact ⟨Rat.intCast_le_intCast.symm, Rat.intCast_le_intCast.symm, Rat.intCast_inj.symm⟩
+grind_pattern «lilproof'cast_le_lit» => (a : Rat), (OfNat.ofNat n : Rat)
+theorem «lilproof'cast_le_neg_lit» (a : Int) (n : Nat) :
+    (a ≤ -(n : Int) ↔ (a : Rat) ≤ -(OfNat.ofNat n : Rat)) ∧
+      (-(n : Int) ≤ a ↔ -(OfNat.ofNat n : Rat) ≤ a) ∧
+      (a = -(n : Int) ↔ (a : Rat) = -(OfNat.ofNat n : Rat)) := by
+  rw [«lilproof'neg_lit»]
+  exact ⟨Rat.intCast_le_intCast.symm, Rat.intCast_le_intCast.symm, Rat.intCast_inj.symm⟩
+grind_pattern «lilproof'cast_le_neg_lit» => (a : Rat), -(OfNat.ofNat n : Rat)
+theorem «lilproof'cast_add» (a b : Int) : ((a + b : Int) : Rat) = (a : Rat) + (b : Rat) :=
+  Rat.intCast_add a b
+grind_pattern «lilproof'cast_add» => ((a + b : Int) : Rat)
+theorem «lilproof'cast_mul» (a b : Int) : ((a * b : Int) : Rat) = (a : Rat) * (b : Rat) :=
+  Rat.intCast_mul a b
+grind_pattern «lilproof'cast_mul» => ((a * b : Int) : Rat)
+theorem «lilproof'floor» (x : Rat) : (x.floor : Rat) ≤ x ∧ x < (x.floor : Rat) + 1 := by
+  refine ⟨Rat.floor_le x, ?_⟩
+  have := Rat.lt_floor_add_one x
+  simpa [Rat.intCast_add] using this
+grind_pattern «lilproof'floor» => x.floor
+-- Dividing by a positive rational: its sign, and whether it is at most 1.
+theorem «lilproof'div_sign» (a b : Rat) : 0 < b → (0 ≤ a / b ↔ 0 ≤ a) ∧ (a / b ≤ 1 ↔ a ≤ b) := by
+  intro hb
+  constructor
+  · have := Rat.div_lt_iff (a := a) (c := 0) hb
+    constructor
+    · intro h; apply Classical.byContradiction; intro hn
+      have : a / b < 0 := this.mpr (by rw [Rat.zero_mul]; exact Rat.not_le.mp hn)
+      exact absurd h (Rat.not_le.mpr this)
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mp (Rat.not_le.mp hn)
+      rw [Rat.zero_mul] at this
+      exact absurd h (Rat.not_le.mpr this)
+  · have := Rat.lt_div_iff (a := 1) (b := a) hb
+    constructor
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mpr (by rw [Rat.one_mul]; exact Rat.not_le.mp hn)
+      exact absurd h (Rat.not_le.mpr this)
+    · intro h; apply Classical.byContradiction; intro hn
+      have := this.mp (Rat.not_le.mp hn)
+      rw [Rat.one_mul] at this
+      exact absurd h (Rat.not_le.mpr this)
+grind_pattern «lilproof'div_sign» => a / b
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.

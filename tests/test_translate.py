@@ -2,6 +2,7 @@
 
 import functools
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Final, NamedTuple
 
 import pytest
@@ -181,6 +182,22 @@ def ordered_tuples(x: int) -> int:
     return 1 if (x, 0) < (x, 1) else 0
 
 
+def int_where_fraction(x: int) -> int:
+    return half(x).numerator
+
+
+def half(q: Fraction) -> Fraction:
+    return q / 2
+
+
+def mixed_max(x: int) -> int:
+    return (max(x, Fraction(1, 2)) * 2).numerator
+
+
+def fraction_sum(x: int) -> int:
+    return sum([Fraction(x)]).numerator
+
+
 # The theorems call `TARGET`, which each test points at the function under test.
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
@@ -215,6 +232,9 @@ TARGET = None
         (unpack_wrong_arity, "can unpack only a tuple of 2"),
         (variable_length_tuple, "must be annotated"),
         (ordered_tuples, "compare ints"),
+        (int_where_fraction, "expected a Fraction, not an int"),
+        (mixed_max, "ints and Fractions mixed"),
+        (fraction_sum, "with a start"),
         (truthiness, "expected a bool"),
         (bool_arithmetic, "expected an int"),
         (negative_power, "non-negative integer literal"),

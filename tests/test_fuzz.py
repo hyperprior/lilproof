@@ -9,6 +9,7 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
+from fractions import Fraction
 
 from conftest import needs_lean
 
@@ -24,6 +25,7 @@ ITEMS = "items"  # a list[int] parameter
 MAYBE = "maybe"  # an int | None parameter
 ROW = "row"  # a Row (frozen dataclass) parameter
 ROWS = "rows"  # a list[Row] parameter
+FRAC = "q"  # a Fraction parameter
 MAX_GROWTH = 20  # characters of Lean per character of Python (ok defs repeat values)
 
 
@@ -48,7 +50,7 @@ class Generator:
             return self.int_expr(names, depth - 1)
 
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
-        kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple"]
+        kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple", "fraction"]
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -98,6 +100,14 @@ class Generator:
                 return (
                     f"({sub()}, {self.optional(names, depth - 1)}, {self.bool_expr(names, 0)})[0]"
                 )
+            case "fraction":
+                q = self.frac_expr(names, depth - 1)
+                match r.choice(["floordiv", "numerator", "denominator"]):
+                    case "floordiv":  # ZeroDivisionError for a zero divisor
+                        return f"({q} // {self.frac_or_int(names, depth - 1)})"
+                    case "numerator":
+                        return f"{q}.numerator"
+                return f"{q}.denominator"
         raise AssertionError
 
     def list_expr(self, names: list[str], depth: int) -> str:
@@ -164,6 +174,7 @@ class Generator:
 
         kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq", "none", "row"]
         kinds.append("tuple")
+        kinds.append("fraction")
         if self.bool_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -197,6 +208,10 @@ class Generator:
                         f"({MAYBE} {r.choice(['==', '!='])} {self.int_expr(names, depth - 1)})",
                     ]
                 )
+            case "fraction":
+                ops = ["<", "<=", ">", ">=", "==", "!="]
+                rhs = self.frac_or_int(names, depth - 1)
+                return f"({self.frac_expr(names, depth - 1)} {r.choice(ops)} {rhs})"
             case "tuple":
                 if r.random() < 0.5:
                     terms = ", ".join(self.int_expr(names, depth - 1) for _ in range(3))
@@ -237,11 +252,49 @@ class Generator:
                 optional,
                 self.row_expr(names, depth),
                 self.rows_expr(names, depth),
+                self.frac_expr(names, depth),
             ]
         )
 
     def optional(self, names: list[str], depth: int) -> str:
         return self.rng.choice([MAYBE, "None", self.int_expr(names, depth)])
+
+    def frac_or_int(self, names: list[str], depth: int) -> str:
+        if self.rng.random() < 0.6:
+            return self.frac_expr(names, depth)
+        return self.int_expr(names, depth)
+
+    def frac_expr(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if depth <= 0 or r.random() < 0.3:
+            match r.choice(["param", "param", "one", "two"]):
+                case "param":
+                    return FRAC
+                case "one":
+                    return f"Fraction({self.int_expr(names, 0)})"
+            # ZeroDivisionError for a zero denominator.
+            return f"Fraction({self.int_expr(names, 0)}, {self.int_expr(names, 0)})"
+
+        def sub() -> str:
+            return self.frac_expr(names, depth - 1)
+
+        match r.choice(["arith", "arith", "div", "mod", "neg", "abs", "pow", "ifexp", "minmax"]):
+            case "arith":  # an int on either side makes no difference to the type
+                a, b = r.sample([sub(), self.frac_or_int(names, depth - 1)], 2)
+                return f"({a} {r.choice('+-*')} {b})"
+            case "div":
+                return f"({sub()} / {self.frac_or_int(names, depth - 1)})"
+            case "mod":
+                return f"({sub()} % {self.frac_or_int(names, depth - 1)})"
+            case "neg":
+                return f"(-{sub()})"
+            case "abs":
+                return f"abs({sub()})"
+            case "pow":
+                return f"({sub()} ** {r.randint(0, 2)})"
+            case "ifexp":
+                return f"({sub()} if {self.bool_expr(names, depth - 1)} else {sub()})"
+        return f"{r.choice(['min', 'max'])}({sub()}, {sub()})"
 
     @contextmanager
     def row_in_scope(self) -> Iterator[None]:
@@ -374,6 +427,7 @@ class Generator:
                 f"{MAYBE}: int | None",
                 f"{ROW}: Row",
                 f"{ROWS}: list[Row]",
+                f"{FRAC}: Fraction",
             ]
         )
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
@@ -389,7 +443,8 @@ def _module(tmp_path, rng: random.Random):
         helpers = {"int": gen.int_helpers, "bool": gen.bool_helpers, "list[int]": gen.list_helpers}
         helpers[returns].append(name)
     source = (
-        "from dataclasses import dataclass\nfrom typing import Final\n\n"
+        "from dataclasses import dataclass\nfrom fractions import Fraction\n"
+        "from typing import Final\n\n"
         "from lilproof import implies\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
         "@dataclass(frozen=True)\nclass Row:\n    a: int\n    b: int | None\n    ok: bool\n\n\n"
@@ -423,12 +478,14 @@ def _lean_value(v: object) -> str:
         return "(none : Option Int)"
     if isinstance(v, int):
         return f"({v} : Int)"
+    if isinstance(v, Fraction):
+        return f"(({v.numerator} : Rat) / ({v.denominator} : Rat))"
     b = _lean_value(v.b) if v.b is None else f"(some {_lean_value(v.b)})"
     return f"(«Row».mk {_lean_value(v.a)} {b} {_lean_value(v.ok)})"
 
 
 def _lean_args(args: list[object]) -> list[str]:
-    """Lean arguments for (x, y, z, flag, items, maybe, row, rows); `maybe`'s int is `some`."""
+    """Lean arguments for (x, y, z, flag, items, maybe, row, rows, q); `maybe`'s int is `some`."""
     out = list(map(_lean_value, args))
     if args[5] is not None:
         out[5] = f"(some {out[5]})"
@@ -465,13 +522,14 @@ def test_lean_computes_what_python_computes(tmp_path):
             args.append(rng.choice([None, rng.randint(-3, 3)]))
             args.append(_row(module, rng))
             args.append([_row(module, rng) for _ in range(rng.choice([0, 1, 2, 3]))])
+            args.append(Fraction(rng.randint(-7, 7), rng.choice([1, 1, 2, 3, 4])))
             try:
                 result = f(*args)
             except (ZeroDivisionError, IndexError, ValueError, TypeError):
                 ok_call = " ".join([f"«{name}'ok»", *_lean_args(args)])
                 raising.append((name, f"example : ({ok_call}) = false := by decide +kernel"))
                 continue
-            call = f"{name}({', '.join(map(str, args))})"
+            call = f"{name}({', '.join(map(repr, args))})"
             if isinstance(result, bool):
                 facts.append(call if result else f"not {call}")
             else:
