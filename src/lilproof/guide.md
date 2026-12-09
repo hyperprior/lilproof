@@ -29,6 +29,11 @@ def clamp(lo: int, hi: int, x: int) -> int:
     return max(lo, min(hi, x))
 ```
 
+More examples, each a runnable module with its theorems: `lilproof guide examples` lists
+them with a one-line summary (clamping, division, lists, missing values, records, exact
+ratios, ML preprocessing and metrics, ...), and `lilproof guide examples NAME` prints one.
+Start from the closest one to your domain.
+
 ## Workflow
 
 1. Write the function: pure, fully annotated, inside the subset below.

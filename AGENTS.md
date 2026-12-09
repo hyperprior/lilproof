@@ -25,8 +25,10 @@ Lean's kernel prove the theorem for all inputs.
   `lilproof check --frozen` on each example. `tests/test_fuzz.py` generates random functions from the subset
   (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
   one batched file.
-- `examples/`: runnable scripts with committed `examples/.lilproof/` records. New features
-  get an example; keep `examples/README.md`'s table in sync.
+- `src/lilproof/examples/`: runnable scripts, shipped in the package (`lilproof guide
+  examples [NAME]` lists or prints them; the first sentence of each module docstring is its
+  summary), with committed `.lilproof/` records and `data/`. New features get an example;
+  keep the directory's `README.md` table in sync.
 
 ## Commands
 
@@ -38,7 +40,7 @@ version of this section. Inside it:
 pytest -q             # needs Lean for test_prove.py, test_examples.py, test_fuzz.py
 lint                  # ruff format --check + ruff check
 fmt                   # ruff format + ruff check --fix
-refresh-examples      # re-prove the examples, rewrite examples/.lilproof/
+refresh-examples      # re-prove the examples, rewrite src/lilproof/examples/.lilproof/
 devenv test           # lint + pytest, from outside the shell
 ```
 

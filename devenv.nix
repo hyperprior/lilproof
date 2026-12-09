@@ -19,16 +19,16 @@
   };
 
   scripts.fmt.exec = ''
-    ruff format src tests examples && ruff check --fix src tests examples
+    ruff format src tests && ruff check --fix src tests
   '';
   scripts.lint.exec = ''
-    ruff format --check src tests examples && ruff check src tests examples
+    ruff format --check src tests && ruff check src tests
   '';
   scripts.refresh-examples = {
-    description = "Re-prove the examples and rewrite examples/.lilproof/";
+    description = "Re-prove the examples and rewrite src/lilproof/examples/.lilproof/";
     exec = ''
-      rm -f examples/.lilproof/*.lean
-      lilproof check examples
+      rm -f src/lilproof/examples/.lilproof/*.lean
+      lilproof check src/lilproof/examples
     '';
   };
 
@@ -40,8 +40,8 @@
   # `devenv test`: lint, then the test suite.
   tasks."lilproof:test" = {
     exec = ''
-      ruff format --check src tests examples
-      ruff check src tests examples
+      ruff format --check src tests
+      ruff check src tests
       pytest -q
     '';
     after = [ "devenv:python:uv" ];

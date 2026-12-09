@@ -20,7 +20,7 @@ def unguarded(total: int, count: int) -> bool:
     return per_item(total, count) * count <= total
 
 
-prove(never_more_than_the_total)(per_item)  # `lilproof check examples` proves it
+prove(never_more_than_the_total)(per_item)  # `lilproof check` proves it
 
 if __name__ == "__main__":
     print(per_item(10, 3))  # 3

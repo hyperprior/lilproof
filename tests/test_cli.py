@@ -66,3 +66,26 @@ def test_frozen_and_prune_are_exclusive():
     result = lilproof("check", "--frozen", "--prune")
     assert result.exit_code == 2
     assert "cannot be combined" in result.output
+
+
+EXAMPLES = Path(__file__).parent.parent / "src" / "lilproof" / "examples"
+
+
+def test_guide_examples_lists_every_example_with_its_first_sentence():
+    result = lilproof("guide", "examples")
+    assert result.exit_code == 0
+    names = [line.split()[0] for line in result.stdout.splitlines()[:-2]]
+    assert names == sorted(p.stem for p in EXAMPLES.glob("*.py"))
+    assert re.search(r"^ratios +Exact ratios with `Fraction`: a mean", result.stdout, re.MULTILINE)
+
+
+def test_guide_examples_prints_one():
+    result = lilproof("guide", "examples", "ml")
+    assert result.exit_code == 0
+    assert result.stdout == (EXAMPLES / "ml.py").read_text()
+
+
+def test_guide_examples_rejects_unknown_names():
+    result = lilproof("guide", "examples", "nope")
+    assert result.exit_code == 2
+    assert "no example 'nope'; there are: clamp," in result.output

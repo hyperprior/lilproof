@@ -28,11 +28,11 @@ and Lean versions. Inside the shell:
 | Command | What it does |
 | --- | --- |
 | `pytest -q` | the test suite; Lean-backed tests are skipped without Lean |
-| `lint` | `ruff format --check` and `ruff check` over `src`, `tests`, `examples` |
+| `lint` | `ruff format --check` and `ruff check` over `src` and `tests` |
 | `fmt` | format and apply ruff's fixes |
-| `refresh-examples` | re-prove the examples and rewrite `examples/.lilproof/` |
+| `refresh-examples` | re-prove the examples and rewrite `src/lilproof/examples/.lilproof/` |
 | `devenv test` | lint and the test suite in a fresh shell; run it before pushing |
-| `lilproof guide` | the user guide for agents, from the working tree |
+| `lilproof guide` | the user guide for agents, from the working tree (`lilproof guide examples [NAME]` for the examples) |
 
 ### Without devenv
 
@@ -42,7 +42,7 @@ Install [uv](https://docs.astral.sh/uv/) and [elan](https://lean-lang.org/instal
 uv sync                                  # .venv with the dev dependencies
 elan toolchain install "$(cat lean-toolchain)"
 uv run pytest -q
-uv run ruff format --check src tests examples && uv run ruff check src tests examples
+uv run ruff format --check src tests && uv run ruff check src tests
 ```
 
 Lean runs in the directory of the module being proved, so the `lean-toolchain` at the
@@ -73,10 +73,10 @@ comes with:
 2. rejection tests for its unsupported neighbours (`tests/test_translate.py`);
 3. if it can raise, its condition in `_Translator.ok` and `_Translator.partial`;
 4. a row in the README's "What translates" table and in `src/lilproof/guide.md`;
-5. an example when it opens a new use case (`examples/`, listed in `examples/README.md`).
+5. an example when it opens a new use case (`src/lilproof/examples/`, listed in its `README.md`).
 
 Changing the generated Lean (including the header in `_translate.py`) changes every record's
-hash: run `refresh-examples` and commit the new `examples/.lilproof/` files.
+hash: run `refresh-examples` and commit the new `src/lilproof/examples/.lilproof/` files.
 
 ## Pull requests and releases
 

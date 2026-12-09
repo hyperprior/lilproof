@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import re
 import sys
@@ -21,19 +22,55 @@ _SKIP = {"__pycache__", "node_modules", "site-packages", "venv", "build", "dist"
 # A module that registers proofs at import: `@prove(` or `prove(` starting a line.
 _PROVES = re.compile(r"^\s*@(?:\w+\.)?prove\(|^(?:\w+\.)?prove\(", re.MULTILINE)
 
+_PLAIN = {"rich_markup_mode": None}  # plain help text, rewrapped to the terminal
 app = typer.Typer(
     name="lilproof",
     help="Prove Python functions in Lean 4.",
     no_args_is_help=True,
     add_completion=False,
-    rich_markup_mode=None,  # plain help, rewrapped to the terminal
+    **_PLAIN,
 )
+guide_app = typer.Typer(**_PLAIN)
+app.add_typer(guide_app, name="guide")
 
 
-@app.command()
-def guide() -> None:
-    """Print how to use lilproof, written for coding agents (Markdown)."""
-    sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text("utf-8"))
+@guide_app.callback(invoke_without_command=True)
+def guide(ctx: typer.Context) -> None:
+    """Print how to use lilproof, written for coding agents (Markdown).
+
+    `lilproof guide examples` lists runnable examples; `lilproof guide examples NAME`
+    prints one.
+    """
+    if ctx.invoked_subcommand is None:
+        sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text("utf-8"))
+
+
+@guide_app.command()
+def examples(
+    name: Annotated[str | None, typer.Argument(help="The example to print; omit to list.")] = None,
+) -> None:
+    """List the runnable examples with what each shows, or print one's source."""
+    found = {
+        f.name.removesuffix(".py"): f
+        for f in resources.files("lilproof").joinpath("examples").iterdir()
+        if f.name.endswith(".py")
+    }
+    if name is None:
+        width = max(map(len, found))
+        for stem in sorted(found):
+            print(f"{stem:<{width}}  {_summary(found[stem].read_text('utf-8'))}")
+        print("\nPrint one with `lilproof guide examples NAME`.")
+        return
+    if name not in found:
+        known = ", ".join(sorted(found))
+        raise typer.BadParameter(f"no example {name!r}; there are: {known}", param_hint="NAME")
+    sys.stdout.write(found[name].read_text("utf-8"))
+
+
+def _summary(source: str) -> str:
+    """The first sentence of a module's docstring."""
+    doc = " ".join((ast.get_docstring(ast.parse(source)) or "").split())
+    return doc.split(". ", 1)[0].removesuffix(".")
 
 
 @app.command()
