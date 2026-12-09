@@ -12,12 +12,15 @@ a uv-synced virtualenv (ruff, pytest), and elan, which runs the Lean release nam
 1. Install Nix: https://nixos.org/download (or the Determinate installer,
    https://determinate.systems/nix-installer).
 2. Install devenv: https://devenv.sh/getting-started/
-3. Optionally install direnv (https://direnv.net) to enter the shell on `cd`.
-4. From the repository root:
+3. From the repository root:
 
 ```sh
 devenv shell
 ```
+
+To enter it automatically on `cd`, hook devenv into your shell once
+(`eval "$(devenv hook bash)"` in `~/.bashrc`, or `zsh`; see
+https://devenv.sh/auto-activation/) and trust this directory with `devenv allow`.
 
 The first start builds the environment, syncs `.venv` from `uv.lock`, and prints the Python
 and Lean versions. Inside the shell:
