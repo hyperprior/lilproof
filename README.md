@@ -7,8 +7,9 @@ Python; lilproof translates it and the function into Lean, and Lean's kernel che
 when the module is imported.
 
 ```python
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
+@theorem
 def clamp_bounds(lo: int, hi: int, x: int) -> bool:
     return implies(lo <= hi, lo <= clamp(lo, hi, x) <= hi)
 
@@ -17,7 +18,9 @@ def clamp(lo: int, hi: int, x: int) -> int:
     return max(lo, min(hi, x))
 ```
 
-`@prove` returns `clamp` unchanged once Lean has proved that `clamp_bounds` returns `True` for
+`@theorem` marks `clamp_bounds` as a claim, true for every argument: a plain function with
+annotated parameters returning `bool`, and the only kind `@prove` accepts. `@prove` returns
+`clamp` unchanged once Lean has proved that `clamp_bounds` returns `True` for
 **every** `lo`, `hi` and `x`, not just the ones a test tries. lilproof checks this Lean:
 
 ```lean

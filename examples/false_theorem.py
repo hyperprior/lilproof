@@ -1,9 +1,10 @@
 """What failure looks like. Without its precondition the clamp theorem is false,
 and lilproof finds an input that shows it by running the theorem in Python."""
 
-from lilproof import ProofError, prove
+from lilproof import ProofError, prove, theorem
 
 
+@theorem
 def stays_in_range(lo: int, hi: int, x: int) -> bool:
     return lo <= clamp(lo, hi, x) <= hi  # false when lo > hi
 

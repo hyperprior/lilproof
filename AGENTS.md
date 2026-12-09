@@ -1,7 +1,8 @@
 # lilproof
 
-Python library: `@prove(theorem)` translates a pure-int Python function and a `bool`
-theorem into Lean 4 and has Lean's kernel prove the theorem for all inputs.
+Python library: `@prove(theorem)` translates a Python function and a `bool` theorem (a
+function marked `@theorem`; `prove`/`to_lean` reject anything else) into Lean 4 and has
+Lean's kernel prove the theorem for all inputs.
 
 ## Layout
 

@@ -3,7 +3,7 @@ can talk about whole rows."""
 
 from dataclasses import dataclass
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
 
 @dataclass(frozen=True)
@@ -23,14 +23,17 @@ def is_sane(o: Order) -> bool:
     return o.quantity >= 0 and o.unit_price >= 0
 
 
+@theorem
 def never_negative(o: Order) -> bool:
     return implies(is_sane(o), price(o).total >= 0)
 
 
+@theorem
 def keeps_the_order(o: Order) -> bool:
     return price(o).order == o
 
 
+@theorem
 def coupons_only_lower_the_price(o: Order) -> bool:
     plain = Order(o.quantity, o.unit_price, coupon=None)
     return implies(is_sane(o), price(o).total <= price(plain).total)
@@ -46,6 +49,7 @@ def price(o: Order) -> Line:
     return Line(o, total)
 
 
+@theorem
 def sane_orders_never_owe_negative(orders: list[Order]) -> bool:
     return implies(all(is_sane(o) for o in orders), total_due(orders) >= 0)
 

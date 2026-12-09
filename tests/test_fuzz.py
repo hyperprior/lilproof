@@ -502,7 +502,7 @@ def _module(tmp_path, rng: random.Random):
     source = (
         "from dataclasses import dataclass\nfrom fractions import Fraction\n"
         "from typing import Final\n\n"
-        "from lilproof import implies\n\n"
+        "from lilproof import implies, theorem\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
         "@dataclass(frozen=True)\nclass Row:\n    a: int\n    b: int | None\n    ok: bool\n\n\n"
         + "\n\n\n".join(functions)
@@ -606,7 +606,7 @@ def test_lean_computes_what_python_computes(tmp_path):
                 except ValueError:
                     continue  # an int past Python's str() digit limit (from `**`)
         if facts:
-            theorems[name] = f"def t_{name}() -> bool:\n    return " + " and ".join(facts)
+            theorems[name] = f"@theorem\ndef t_{name}() -> bool:\n    return " + " and ".join(facts)
     with path.open("a") as out:
         out.write("\n\n" + "\n\n\n".join(theorems.values()) + "\n")
     module = _load(path)

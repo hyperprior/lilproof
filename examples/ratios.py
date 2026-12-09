@@ -2,9 +2,10 @@
 
 from fractions import Fraction
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
 
+@theorem
 def stays_between(a: int, b: int) -> bool:
     return implies(a <= b, a <= mean(a, b) <= b)
 
@@ -14,6 +15,7 @@ def mean(a: int, b: int) -> Fraction:
     return Fraction(a + b, 2)
 
 
+@theorem
 def lands_in_unit_interval(x: int, lo: int, hi: int) -> bool:
     if lo >= hi:
         return True  # `scale` divides by `hi - lo`

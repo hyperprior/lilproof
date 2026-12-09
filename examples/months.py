@@ -1,17 +1,19 @@
 """Branches, early returns, `%` and helpers. `is_leap` returns `bool`, so it
 becomes a Lean `def` returning `Bool`; `days_in_month` becomes one returning `Int`."""
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
 
 def is_leap(year: int) -> bool:
     return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
 
 
+@theorem
 def is_a_real_month_length(year: int, month: int) -> bool:
     return implies(1 <= month <= 12, 28 <= days_in_month(year, month) <= 31)
 
 
+@theorem
 def february_follows_leap_years(year: int) -> bool:
     leap = is_leap(year)
     return implies(leap, days_in_month(year, 2) == 29) and implies(
@@ -19,6 +21,7 @@ def february_follows_leap_years(year: int) -> bool:
     )
 
 
+@theorem
 def thirty_days_hath_september(year: int) -> bool:
     return (
         days_in_month(year, 9) == 30

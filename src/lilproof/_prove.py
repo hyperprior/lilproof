@@ -30,6 +30,7 @@ from ._translate import (
     STR,
     Program,
     _ListOf,
+    _origin,
     _Record,
     _TupleOf,
     translate,
@@ -55,16 +56,54 @@ class ProofError(Exception):
         self.counterexample = counterexample
 
 
+_THEOREM_PARAMS = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+def theorem(func: F) -> F:
+    """Mark `func` as a theorem: a claim that it returns True for every argument,
+    which `@prove(func)` has Lean prove about the function it decorates.
+
+    A theorem is a plain function whose parameters are all annotated (no
+    defaults, `*args`, `**kwargs` or keyword-only ones) and whose return is
+    annotated `bool`. `prove` and `to_lean` accept only theorems.
+    """
+    if not isinstance(func, types.FunctionType) or func.__name__ == "<lambda>":
+        raise TypeError(f"@theorem decorates a function defined with `def`, not {func!r}")
+    where = _origin(func)
+    if inspect.iscoroutinefunction(func) or inspect.isgeneratorfunction(func):
+        raise TypeError(
+            f"{where}: a theorem must be a plain function, not a coroutine or generator"
+        )
+    signature = inspect.signature(func)
+    for p in signature.parameters.values():
+        if p.kind not in _THEOREM_PARAMS or p.default is not p.empty:
+            raise TypeError(f"{where}: theorem parameter `{p}` must be a plain positional one")
+        if p.annotation is p.empty:
+            raise TypeError(f"{where}: theorem parameter `{p.name}` must be annotated")
+    if signature.return_annotation not in (bool, "bool"):
+        raise TypeError(f"{where}: a theorem must be annotated `-> bool`")
+    func.__lilproof_theorem__ = True
+    return func
+
+
+def _require_theorem(func: Callable[..., bool]) -> None:
+    if not getattr(func, "__lilproof_theorem__", False):
+        name = getattr(func, "__qualname__", repr(func))
+        raise TypeError(f"`{name}` is not a theorem: decorate it with @theorem")
+
+
 def to_lean(
     func: Callable[..., int | bool], theorem: Callable[..., bool], *, tactic: str | None = None
 ) -> str:
     """The Lean source `@prove(theorem, tactic=tactic)` checks for `func`, as one
     file (the header it imports inlined)."""
+    _require_theorem(theorem)
     return translate(func, theorem, tactic).standalone
 
 
 def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callable[[F], F]:
-    """Have Lean prove that `theorem` returns True for every int argument.
+    """Have Lean prove that `theorem`, a function decorated with `@theorem`,
+    returns True for every argument.
 
     Both functions, and every function they call, are translated to Lean when
     the decorator runs. The decorated function is returned unchanged.
@@ -77,6 +116,7 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
     Lean and must also be recorded. With `LILPROOF=prune`, records no proof
     used are deleted when the interpreter exits.
     """
+    _require_theorem(theorem)
 
     def decorator(func: F) -> F:
         program = translate(func, theorem, tactic)

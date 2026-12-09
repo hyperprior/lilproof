@@ -2076,8 +2076,6 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     """Build the Lean program stating that `theorem` holds for all arguments."""
     tr = _Translator(func)
     thm = tr.function(theorem)
-    if thm.returns != PROP:
-        raise Unsupported(f"{thm.origin}: a theorem must return `bool`")
     statement = tr.translate(thm, _param_env(thm.params))
     if tr.partial(thm):
         # The theorem also claims that evaluating it raises nothing.

@@ -8,21 +8,24 @@ a division.
 from dataclasses import dataclass
 from fractions import Fraction
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
 # One-hot encoding: category `k` of `n`.
 
 
+@theorem
 def one_hot_has_length_n(k: int, n: int) -> bool:
     return implies(0 <= n, len(one_hot(k, n)) == n)
 
 
+@theorem
 def one_hot_marks_k(k: int, n: int) -> bool:
     if not 0 <= k < n:
         return True
     return one_hot(k, n)[k] == 1
 
 
+@theorem
 def one_hot_is_zero_elsewhere(k: int, n: int) -> bool:
     if not 0 <= k < n:
         return True
@@ -39,12 +42,14 @@ def one_hot(k: int, n: int) -> list[int]:
 # Bucketing: fixed-width bins.
 
 
+@theorem
 def bucket_contains_value(x: int, width: int) -> bool:
     if width <= 0:
         return True
     return bucket(x, width) * width <= x < (bucket(x, width) + 1) * width
 
 
+@theorem
 def buckets_are_ordered(x: int, y: int, width: int) -> bool:
     if width <= 0:
         return True
@@ -64,11 +69,13 @@ def in_test(key: int) -> bool:
     return key % 10 < 2
 
 
+@theorem
 def split_covers_keys(keys: list[int]) -> bool:
     train, test = split(keys)
     return len(train) + len(test) == len(keys)
 
 
+@theorem
 def split_is_disjoint(keys: list[int]) -> bool:
     train, test = split(keys)
     return all(k not in test for k in train)
@@ -83,6 +90,7 @@ def split(keys: list[int]) -> tuple[list[int], list[int]]:
 # Label encoding: a label's position in the vocabulary, and back.
 
 
+@theorem
 def decoding_inverts_encoding(label: int, labels: list[int]) -> bool:
     if label not in labels:
         return True  # `labels.index` raises ValueError
@@ -101,6 +109,7 @@ def decode(code: int, labels: list[int]) -> int:
 # Min-max scaling of a whole column against its own minimum and maximum.
 
 
+@theorem
 def scaled_values_in_unit_interval(xs: list[int]) -> bool:
     if len(xs) == 0 or min(xs) == max(xs):
         return True  # `min` raises on [], and the scale divides by max - min
@@ -124,6 +133,7 @@ class Counts:
     fn: int
 
 
+@theorem
 def counts_cover_pairs(pairs: list[tuple[int, int]]) -> bool:
     """Every (predicted, actual) pair of 0/1 labels is counted exactly once."""
     c = confusion(pairs)
@@ -145,12 +155,14 @@ def is_valid(c: Counts) -> bool:
     return c.tp >= 0 and c.fp >= 0 and c.tn >= 0 and c.fn >= 0
 
 
+@theorem
 def precision_in_unit_interval(c: Counts) -> bool:
     if not is_valid(c) or c.tp + c.fp == 0:
         return True
     return 0 <= precision(c) <= 1
 
 
+@theorem
 def accuracy_in_unit_interval(c: Counts) -> bool:
     if not is_valid(c) or c.tp + c.fp + c.tn + c.fn == 0:
         return True

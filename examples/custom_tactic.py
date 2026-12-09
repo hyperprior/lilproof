@@ -3,9 +3,10 @@ same-signed numbers are non-negative, but not which square to look at:
 `x*x + y*y - 2*x*y` is `(x - y)*(x - y)`. `tactic=` supplies that hint.
 Python names keep their spelling in Lean."""
 
-from lilproof import prove
+from lilproof import prove, theorem
 
 
+@theorem
 def never_negative(x: int, y: int) -> bool:
     return spread(x, y) >= 0
 

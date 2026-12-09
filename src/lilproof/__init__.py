@@ -1,7 +1,8 @@
 """Prove properties of Python functions in Lean 4.
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
+@theorem
 def clamp_bounds(lo: int, hi: int, x: int) -> bool:
     return implies(lo <= hi, lo <= clamp(lo, hi, x) <= hi)
 
@@ -11,7 +12,7 @@ def clamp(lo: int, hi: int, x: int) -> int:
 """
 
 from ._lean import LeanNotFound
-from ._prove import PreconditionError, ProofError, prove, requires, to_lean
+from ._prove import PreconditionError, ProofError, prove, requires, theorem, to_lean
 from ._translate import Unsupported, implies
 
 __all__ = [
@@ -22,5 +23,6 @@ __all__ = [
     "implies",
     "prove",
     "requires",
+    "theorem",
     "to_lean",
 ]

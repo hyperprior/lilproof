@@ -1,6 +1,8 @@
 """Functions with loop invariants (`assert`). They live outside the test modules:
 pytest rewrites `assert` there, so the compiled code would not match the source."""
 
+from lilproof import theorem
+
 
 def positives_minus_count(xs: list[int]) -> int:
     total = 0
@@ -13,6 +15,7 @@ def positives_minus_count(xs: list[int]) -> int:
     return total - count
 
 
+@theorem
 def positives_minus_count_is_non_negative(xs: list[int]) -> bool:
     return positives_minus_count(xs) >= 0
 
@@ -25,6 +28,7 @@ def running_total(xs: list[int]) -> int:
     return total
 
 
+@theorem
 def running_total_is_non_negative(xs: list[int]) -> bool:
     return running_total(xs) >= 0
 
@@ -42,9 +46,11 @@ def stray_assert(x: int) -> int:
     return x
 
 
+@theorem
 def calls_raising_invariant(x: int) -> bool:
     return raising_invariant(x) == raising_invariant(x)
 
 
+@theorem
 def calls_stray_assert(x: int) -> bool:
     return stray_assert(x) == stray_assert(x)

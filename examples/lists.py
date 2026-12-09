@@ -2,17 +2,20 @@
 values into a range, proved for every list, not the ones a test tries. The
 third theorem needs induction over `xs`, which the default proof tries."""
 
-from lilproof import ProofError, implies, prove
+from lilproof import ProofError, implies, prove, theorem
 
 
+@theorem
 def all_in_range(xs: list[int], lo: int, hi: int) -> bool:
     return implies(lo <= hi, all(lo <= y <= hi for y in clip(xs, lo, hi)))
 
 
+@theorem
 def keeps_length(xs: list[int], lo: int, hi: int) -> bool:
     return len(clip(xs, lo, hi)) == len(xs)
 
 
+@theorem
 def keeps_values_already_in_range(xs: list[int], lo: int, hi: int) -> bool:
     return implies(all(lo <= x <= hi for x in xs), clip(xs, lo, hi) == xs)
 
@@ -28,6 +31,7 @@ def largest(xs: list[int]) -> int:
     return max(xs)  # ValueError on []
 
 
+@theorem
 def largest_is_an_element(xs: list[int]) -> bool:
     return largest(xs) in xs
 

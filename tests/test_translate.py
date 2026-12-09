@@ -8,7 +8,7 @@ from typing import Final, NamedTuple
 import loops
 import pytest
 
-from lilproof import Unsupported, requires, to_lean
+from lilproof import Unsupported, prove, requires, theorem, to_lean
 
 LIMIT = 10
 SCALE: Final = 3
@@ -229,6 +229,7 @@ def surrogate(x: int) -> int:
 
 
 # The theorems call `TARGET`, which each test points at the function under test.
+@theorem
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
 
@@ -299,17 +300,65 @@ def test_rejects_asserts(func, theorem, reason):
 def test_rejects_source_edited_after_import(tmp_path, monkeypatch):
     path = tmp_path / "edited.py"
     path.write_text(
-        "from __future__ import annotations\n\n"
-        "def theorem(x: int) -> bool:\n    return f(x) >= x\n\n"
+        "from __future__ import annotations\n\nfrom lilproof import theorem\n\n"
+        "@theorem\ndef claim(x: int) -> bool:\n    return f(x) >= x\n\n"
         "def f(x: int) -> int:\n    return x + 1\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     import edited
 
-    assert "«x» + (1 : Int)" in to_lean(edited.f, edited.theorem)
+    assert "«x» + (1 : Int)" in to_lean(edited.f, edited.claim)
     path.write_text(path.read_text().replace("x + 1", "x + 10"))
     with pytest.raises(Unsupported, match="source file has changed"):
-        to_lean(edited.f, edited.theorem)
+        to_lean(edited.f, edited.claim)
+
+
+def unmarked(x: int) -> bool:
+    return x >= 0
+
+
+def no_return_annotation(x: int):
+    return x >= 0
+
+
+def with_default(x: int = 0) -> bool:
+    return x >= 0
+
+
+def unannotated(x) -> bool:
+    return x >= 0
+
+
+def star_args(*xs: int) -> bool:
+    return len(xs) >= 0
+
+
+def test_prove_takes_only_theorems():
+    with pytest.raises(TypeError, match="`unmarked` is not a theorem: decorate it with @theorem"):
+        prove(unmarked)
+    with pytest.raises(TypeError, match="`unmarked` is not a theorem"):
+        to_lean(unmarked, unmarked)
+
+
+@pytest.mark.parametrize(
+    ("func", "reason"),
+    [
+        (no_return_annotation, "annotated `-> bool`"),
+        (with_default, "`x: int = 0` must be a plain positional one"),
+        (unannotated, "`x` must be annotated"),
+        (star_args, r"`\*xs: int` must be a plain positional one"),
+    ],
+)
+def test_theorem_rejects(func, reason):
+    with pytest.raises(TypeError, match=reason) as e:
+        theorem(func)
+    assert __file__ in str(e.value)
+    assert not hasattr(func, "__lilproof_theorem__")
+
+
+def test_theorem_rejects_lambdas():
+    with pytest.raises(TypeError, match="defined with `def`"):
+        theorem(lambda x: x >= 0)
 
 
 def scaled(x: int) -> int:

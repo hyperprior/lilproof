@@ -8,15 +8,17 @@ from conftest import needs_lean
 from loops import positives_minus_count
 
 import lilproof._lean
-from lilproof import LeanNotFound, PreconditionError, ProofError, implies, prove, requires
+from lilproof import LeanNotFound, PreconditionError, ProofError, implies, prove, requires, theorem
 
 pytestmark = needs_lean
 
 
+@theorem
 def clamp_bounds(lo: int, hi: int, x: int) -> bool:
     return implies(lo <= hi, lo <= clamp(lo, hi, x) <= hi)
 
 
+@theorem
 def clamp_at_most_hi(lo: int, hi: int, x: int) -> bool:
     return clamp(lo, hi, x) <= hi
 
@@ -29,6 +31,7 @@ def test_proves_a_true_theorem_and_returns_the_function_unchanged():
     assert prove(clamp_bounds)(clamp) is clamp
 
 
+@theorem
 def literals_are_ints(x: int) -> bool:
     # False at x = 0. Were `3 - 5` read as a Lean `Nat`, it would be 0 and Lean
     # would prove this.
@@ -90,6 +93,7 @@ def test_tactic_indented_with_the_surrounding_code():
 
 @pytest.mark.parametrize("tactic", ["sorry", "native_decide"])
 def test_unchecked_proofs_are_rejected(tactic):
+    @theorem
     def two_plus_two() -> bool:
         return add(2, 2) == 4
 
@@ -243,6 +247,7 @@ def positives_and_count(xs: list[int]) -> int:
     return total * 10 + count
 
 
+@theorem
 def facts() -> bool:
     return (
         floor_division(-7) == -4 + 2
@@ -372,10 +377,12 @@ def test_translation_agrees_with_python():
     prove(facts, tactic="decide +kernel")(branches)
 
 
+@theorem
 def quotient_times_divisor_at_most(a: int, b: int) -> bool:
     return divide(a, b) * b <= a  # raises when b == 0
 
 
+@theorem
 def guarded_quotient_times_divisor_at_most(a: int, b: int) -> bool:
     return b <= 0 or divide(a, b) * b <= a
 
@@ -394,6 +401,7 @@ def last(xs: list[int]) -> int:
     return xs[-1]
 
 
+@theorem
 def last_is_an_element(xs: list[int]) -> bool:
     return last(xs) in xs  # raises IndexError on []
 
@@ -408,10 +416,12 @@ def clip_all(xs: list[int], lo: int, hi: int) -> list[int]:
     return [max(lo, min(hi, x)) for x in xs]
 
 
+@theorem
 def clipped_values_are_in_range(xs: list[int], lo: int, hi: int) -> bool:
     return implies(lo <= hi, all(lo <= y <= hi for y in clip_all(xs, lo, hi)))
 
 
+@theorem
 def clipping_keeps_the_length(xs: list[int], lo: int, hi: int) -> bool:
     return len(clip_all(xs, lo, hi)) == len(xs)
 
@@ -425,6 +435,7 @@ def positives_total(xs: list[int]) -> int:
     return sum(x for x in xs if x > 0)
 
 
+@theorem
 def positives_total_is_non_negative(xs: list[int]) -> bool:
     return positives_total(xs) >= 0
 
@@ -439,6 +450,7 @@ def strip_prefix(code: str, prefix: str) -> str:
     return code
 
 
+@theorem
 def never_longer(code: str, prefix: str) -> bool:
     return len(strip_prefix(code, prefix)) <= len(code)
 
@@ -447,6 +459,7 @@ def first_char(s: str) -> str:
     return s[0]
 
 
+@theorem
 def first_char_is_one_char(s: str) -> bool:
     return len(first_char(s)) == 1
 
@@ -455,6 +468,7 @@ def fields(line: str, sep: str) -> list[str]:
     return line.split(sep)
 
 
+@theorem
 def split_then_join(line: str, sep: str) -> bool:
     return sep.join(fields(line, sep)) == line
 
@@ -543,6 +557,7 @@ def test_loop_invariants():
         prove(loops.running_total_is_non_negative)(loops.running_total)
 
 
+@theorem
 def filled_age_is_never_negative(age: int | None) -> bool:
     return fill_age(age) >= 0
 
@@ -551,6 +566,7 @@ def next_age(age: int | None) -> int:
     return age + 1  # TypeError on None
 
 
+@theorem
 def next_age_is_bigger(age: int | None) -> bool:
     return next_age(age) > 0 or True
 
@@ -562,10 +578,12 @@ def test_optional_ints():
     assert e.value.counterexample == {"age": None}
 
 
+@theorem
 def reversing_twice_is_identity(s: Segment) -> bool:
     return reversed_segment(reversed_segment(s)) == s
 
 
+@theorem
 def total_is_non_negative(o: Order) -> bool:
     return order_total(o) >= 0
 
@@ -577,10 +595,12 @@ def test_records():
     assert order_total(e.value.counterexample["o"]) < 0
 
 
+@theorem
 def only_rushed_kept(orders: list[Order]) -> bool:
     return all(o.rush for o in rushed(orders))
 
 
+@theorem
 def revenue_is_non_negative(orders: list[Order]) -> bool:
     return revenue(orders) >= 0
 
@@ -592,6 +612,7 @@ def test_lists_of_records():
     assert revenue(e.value.counterexample["orders"]) < 0
 
 
+@theorem
 def recombines(a: int, b: int) -> bool:
     if b == 0:
         return True
@@ -599,11 +620,13 @@ def recombines(a: int, b: int) -> bool:
     return q * b + r == a
 
 
+@theorem
 def recombines_without_guard(a: int, b: int) -> bool:
     q, r = div_mod(a, b)
     return q * b + r == a
 
 
+@theorem
 def sorted_pair_is_ordered(x: int, y: int) -> bool:
     lo, hi = sorted_pair(x, y)
     return lo <= hi and (lo, hi) in [(x, y), (y, x)]
@@ -616,10 +639,12 @@ def test_tuples():
         prove(recombines_without_guard)(div_mod)
 
 
+@theorem
 def mean_is_between(a: int, b: int) -> bool:
     return implies(a <= b, a <= mean(a, b) <= b)
 
 
+@theorem
 def average_is_non_negative(xs: list[Fraction]) -> bool:
     if len(xs) == 0:
         return True  # `implies` would still call `average`, which divides by 0
@@ -637,6 +662,7 @@ def position(x: int, xs: list[int]) -> int:
     return xs.index(x)
 
 
+@theorem
 def position_is_valid(x: int, xs: list[int]) -> bool:
     return 0 <= position(x, xs) < len(xs)
 
@@ -660,16 +686,19 @@ def batch(orders: list[Order]) -> int:
     return sum(subtotal(o) for o in orders)
 
 
+@theorem
 def batch_is_non_negative(orders: list[Order]) -> bool:
     return batch(orders) >= 0
 
 
+@theorem
 def sane_batch_is_non_negative(orders: list[Order]) -> bool:
     if not all(is_sane(o) for o in orders):
         return True  # `subtotal` would raise PreconditionError
     return batch(orders) >= 0
 
 
+@theorem
 def subtotal_doubled_is_even(o: Order) -> bool:
     return subtotal(o) * 2 % 2 == 0  # true of every product, but the call can raise
 
@@ -696,12 +725,14 @@ def capped(x: int, enabled: bool) -> int:
     return x
 
 
+@theorem
 def capped_bounds(x: int, enabled: bool) -> bool:
     return implies(enabled, capped(x, enabled) <= LIMIT) and implies(
         not enabled, capped(x, enabled) == x
     )
 
 
+@theorem
 def capped_always_at_most_limit(x: int, enabled: bool) -> bool:
     return capped(x, enabled) <= LIMIT
 
@@ -722,6 +753,7 @@ def square(x: int) -> int:
     return x * x
 
 
+@theorem
 def squares_are_non_negative(x: int, y: int) -> bool:
     return square(x) >= 0 and square(x - y) + x * y * (x * y) >= 0
 
@@ -741,6 +773,7 @@ def test_helpers_and_nested_functions():
             return -1
         return 0
 
+    @theorem
     def sign_times_self(x: int) -> bool:
         return is_between(0, sign_magnitude(x), abs(x))
 

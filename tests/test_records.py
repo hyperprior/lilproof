@@ -6,18 +6,21 @@ import pytest
 from conftest import needs_lean
 
 import lilproof._lean
-from lilproof import LeanNotFound, ProofError, _prove, implies, prove
+from lilproof import LeanNotFound, ProofError, _prove, implies, prove, theorem
 from lilproof._translate import translate
 
 
+@theorem
 def clamp_bounds(lo: int, hi: int, x: int) -> bool:
     return implies(lo <= hi, lo <= clamp(lo, hi, x) <= hi)
 
 
+@theorem
 def clamp_at_most_hi(lo: int, hi: int, x: int) -> bool:
     return clamp(lo, hi, x) <= hi
 
 
+@theorem
 def clamp_of_equal_bounds(a: int, x: int) -> bool:
     return clamp(a, a, x) == a
 

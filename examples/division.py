@@ -2,18 +2,20 @@
 divide by zero must also show it never does. The first theorem guards the
 division the way calling code would; the second is false at `b == 0`."""
 
-from lilproof import ProofError, prove
+from lilproof import ProofError, prove, theorem
 
 
 def per_item(total: int, count: int) -> int:
     return total // count
 
 
+@theorem
 def never_more_than_the_total(total: int, count: int) -> bool:
     # `or` short-circuits, so `per_item` runs only when `count > 0`.
     return not (total >= 0 and count > 0) or per_item(total, count) <= total
 
 
+@theorem
 def unguarded(total: int, count: int) -> bool:
     return per_item(total, count) * count <= total
 

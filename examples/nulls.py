@@ -1,13 +1,15 @@
 """Missing values. An `int | None` used as an int raises TypeError on None, so
 a theorem must show the code checks for None first."""
 
-from lilproof import ProofError, implies, prove
+from lilproof import ProofError, implies, prove, theorem
 
 
+@theorem
 def is_valid(age: int | None) -> bool:
     return 0 <= clean_age(age) <= 120
 
 
+@theorem
 def keeps_plausible_ages(age: int | None) -> bool:
     return implies(age is not None and 0 <= age <= 120, clean_age(age) == age)
 
@@ -24,6 +26,7 @@ def years_to_retirement(age: int | None) -> int:
     return 67 - age  # forgot the None check
 
 
+@theorem
 def not_retired_yet(age: int | None) -> bool:
     return years_to_retirement(age) <= 67 or True
 

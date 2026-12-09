@@ -2,17 +2,20 @@
 `(lo + hi) // 2` is as correct as the overflow-safe form, and lilproof proves both
 equal."""
 
-from lilproof import implies, prove
+from lilproof import implies, prove, theorem
 
 
+@theorem
 def is_between(lo: int, hi: int) -> bool:
     return implies(lo <= hi, lo <= midpoint(lo, hi) <= hi)
 
 
+@theorem
 def matches_textbook_form(lo: int, hi: int) -> bool:
     return midpoint(lo, hi) == (lo + hi) // 2
 
 
+@theorem
 def splits_evenly(lo: int, hi: int) -> bool:
     # The halves differ in length by at most one.
     m = midpoint(lo, hi)
