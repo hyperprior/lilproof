@@ -18,6 +18,9 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/hyperprior/lilproof"
 
+[project.scripts]
+lilproof = "lilproof._cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

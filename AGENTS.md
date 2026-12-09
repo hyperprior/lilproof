@@ -14,6 +14,9 @@ Lean's kernel prove the theorem for all inputs.
 - `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`
   and `LILPROOF=prune` (an `atexit` report of unused records), counterexample search in
   Python.
+- `src/lilproof/_cli.py`: the `lilproof` command. `lilproof guide` prints
+  `src/lilproof/guide.md`, the agent-facing usage guide: update it with any user-visible
+  change (subset, API, messages). `tests/test_cli.py` proves its complete example.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
   through Lean; skipped when Lean is missing. `tests/test_records.py`: record format, Lean
   versions, prune and check reports. `tests/test_examples.py` runs each example

@@ -64,6 +64,9 @@ uv add lilproof
 pip install lilproof
 ```
 
+Coding agents: `lilproof guide` (or `uvx lilproof guide`) prints a self-contained guide to
+writing theorems, the supported subset, and reading failures.
+
 Proving needs [Lean 4](https://lean-lang.org/install/) (`elan` installs it). lilproof uses
 `$LILPROOF_LEAN`, then `lean` on `PATH`, then `~/.elan/bin/lean`. Lean runs in the directory
 of the module being proved, so through elan a `lean-toolchain` file beside or above the
