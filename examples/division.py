@@ -2,7 +2,7 @@
 divide by zero must also show it never does. The first theorem guards the
 division the way calling code would; the second is false at `b == 0`."""
 
-from lilproof import ProofError, prove, theorem
+from lilproof import ProofError, check, prove, theorem
 
 
 def per_item(total: int, count: int) -> int:
@@ -20,11 +20,11 @@ def unguarded(total: int, count: int) -> bool:
     return per_item(total, count) * count <= total
 
 
-prove(never_more_than_the_total)(per_item)
+prove(never_more_than_the_total)(per_item)  # `lilproof check` proves it
 
 if __name__ == "__main__":
     print(per_item(10, 3))  # 3
     try:
-        prove(unguarded)(per_item)
+        check(prove(unguarded)(per_item), unguarded)
     except ProofError as e:
         print(e)  # ... unguarded(total=0, count=0) raises ZeroDivisionError

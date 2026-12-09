@@ -54,9 +54,21 @@ jobs:
       - if: needs.version.outputs.new
         run: git tag "$TAG"
       - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
-      - run: uv build
-      - name: Check the build has the tag's version
-        run: ls "dist/lilproof-${TAG#v}-py3-none-any.whl"
+      - name: Pin lilproof-cli to this release of lilproof
+        run: sed -i "s/^    \"lilproof\",$/    \"lilproof==${TAG#v}\",/" cli/pyproject.toml
+      - name: Build lilproof (sdist, wheel) and lilproof-cli (wheel)
+        env: # the pin above dirties the tree; build both at exactly the tag's version
+          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ needs.version.outputs.tag }}
+        run: |
+          uv build
+          # The CLI's wheel copies ../examples, so it is built from the tree, not an sdist.
+          uv build --package lilproof-cli --wheel
+      - name: Check both builds have the tag's version, and the CLI requires it
+        run: |
+          ls "dist/lilproof-${TAG#v}-py3-none-any.whl"
+          ls "dist/lilproof_cli-${TAG#v}-py3-none-any.whl"
+          unzip -p "dist/lilproof_cli-${TAG#v}-py3-none-any.whl" '*/METADATA' \
+            | grep -x "Requires-Dist: lilproof==${TAG#v}"
       - if: needs.version.outputs.new
         run: git push origin "$TAG"
       - run: uv publish --trusted-publishing always

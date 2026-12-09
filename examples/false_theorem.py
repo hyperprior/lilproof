@@ -1,7 +1,7 @@
 """What failure looks like. Without its precondition the clamp theorem is false,
 and lilproof finds an input that shows it by running the theorem in Python."""
 
-from lilproof import ProofError, prove, theorem
+from lilproof import ProofError, check, prove, theorem
 
 
 @theorem
@@ -15,7 +15,7 @@ def clamp(lo: int, hi: int, x: int) -> int:
 
 if __name__ == "__main__":
     try:
-        prove(stays_in_range)(clamp)
+        check(prove(stays_in_range)(clamp), stays_in_range)
     except ProofError as e:
         print(e)
         print("counterexample:", e.counterexample)  # {'lo': 0, 'hi': -1, 'x': 0}

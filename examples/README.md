@@ -1,9 +1,13 @@
 # Examples
 
-Each file proves its theorems when it runs:
+These ship with the `lilproof` command (`lilproof-cli`): `lilproof guide examples` lists them with a one-line summary, and
+`lilproof guide examples NAME` prints one. In a checkout, `lilproof check` proves every
+example's theorems; running a file shows its failure demo, if it has one (`check()` called
+from Python):
 
 ```sh
-uv run python examples/clamp.py
+uv run lilproof check examples
+uv run python examples/false_theorem.py
 ```
 
 | File | Shows |
@@ -21,5 +25,5 @@ uv run python examples/clamp.py
 | [`ml.py`](ml.py) | ML preprocessing and metrics: one-hot encoding, bucketing, a train/test split, label encoding, min-max scaling of a column, a confusion matrix, precision and accuracy in [0, 1] |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
-The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean
-installed. `LILPROOF=check` reruns them all in Lean.
+The proofs are recorded in [`.lilproof/`](.lilproof), so checking them needs no Lean.
+`lilproof check --frozen examples` reruns them all in Lean.

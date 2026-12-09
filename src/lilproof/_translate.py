@@ -1942,7 +1942,8 @@ class _Translator:
         for a, (_, typ) in zip(args, f.params):
             code = self.expect(fn, a, env, typ)
             codes.append(_as_value(code, typ))
-        self.called_target |= callee is self.target
+        # The target as the module binds it may be wrapped (`@requires` above `@prove`).
+        self.called_target |= inspect.unwrap(callee) is inspect.unwrap(self.target)
         if f.obj in self.defining and self.stack[-1] is f.obj:
             self.recursed.add(f.obj)  # `define` adds the termination proof
         else:
@@ -2003,6 +2004,12 @@ class _Translator:
                 raise self.fail(fn, node, f"`{name}` is not defined yet") from None
         g = fn.obj.__globals__
         if name == self.target.__name__ and g is inspect.unwrap(self.target).__globals__:
+            # Once the module has run, its name may be bound to the target wrapped by
+            # `@requires`: calls go through the wrapper, so translate that (with its
+            # precondition). Before (or if rebound to something else), the target.
+            bound = g.get(name)
+            if bound is not None and inspect.unwrap(bound) is inspect.unwrap(self.target):
+                return bound
             return self.target
         if name in g:
             return g[name]

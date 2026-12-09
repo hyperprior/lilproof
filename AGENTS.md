@@ -11,20 +11,28 @@ Lean's kernel prove the theorem for all inputs.
 - `src/lilproof/_lean.py`: finds and runs `lean` (in the module's directory, so elan honours
   a `lean-toolchain` there), parses messages and the `#print axioms` report, applies the
   trust policy (`STANDARD_AXIOMS`).
-- `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`
-  and `LILPROOF=prune` (an `atexit` report of unused records), counterexample search in
-  Python.
-- `src/lilproof/_cli.py`: the `lilproof` command. `lilproof guide` prints
-  `src/lilproof/guide.md`, the agent-facing usage guide: update it with any user-visible
-  change (subset, API, messages). `tests/test_cli.py` proves its complete example.
+- `src/lilproof/_prove.py`: the decorators (`@theorem`, `@prove` which only registers a
+  `Proof`, `@requires`), `check()`/`run()` which prove, `.lilproof/` proof records, unused
+  records, counterexample search in Python.
+- `src/lilproof/_check.py`: `check_paths` (what `lilproof check` runs): imports the files
+  named and the modules under directories that import lilproof, failing on a module name
+  that resolves to another file, then proves the registry (`prove_all`); no proof work
+  happens at import.
+- `cli/`: the `lilproof-cli` distribution (uv workspace member; typer). `lilproof check`
+  calls `check_paths`; `lilproof guide` prints `cli/src/lilproof_cli/guide.md`, the
+  agent-facing usage guide: update it with any user-visible change (subset, API,
+  messages). `tests/test_cli.py` proves its complete example through `lilproof check`.
+  The library stays dependency-free; anything needing typer or the examples goes here.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
   through Lean; skipped when Lean is missing. `tests/test_records.py`: record format, Lean
-  versions, prune and check reports. `tests/test_examples.py` runs each example
-  with `LILPROOF=check`. `tests/test_fuzz.py` generates random functions from the subset
+  versions, `--frozen` and `--prune`. `tests/test_examples.py` runs
+  `lilproof check --frozen` on each example. `tests/test_fuzz.py` generates random functions from the subset
   (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
   one batched file.
-- `examples/`: runnable scripts with committed `examples/.lilproof/` records. New features
-  get an example; keep `examples/README.md`'s table in sync.
+- `examples/`: runnable scripts with committed `.lilproof/` records and `data/`, copied
+  into the `lilproof-cli` wheel (not the library) for `lilproof guide examples [NAME]`;
+  the first sentence of each module docstring is its summary. New features get an
+  example; keep the directory's `README.md` table in sync.
 
 ## Commands
 
@@ -73,18 +81,22 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
   by its hash (`HEADER_MODULE`); `_lean.run` compiles it once per Lean release into
   `~/.cache/lilproof/<version>/`. Header options apply per file, so `_OPTIONS` is in both.
   `to_lean` and `ProofError.lean_source` give the standalone file (header inlined).
-- Python 3.10+ (uses `match`); no runtime dependencies.
+- Python 3.10+ (uses `match`). One runtime dependency, typer, for the `lilproof` CLI; the
+  library itself imports nothing outside the standard library.
 
 ## Releasing
 
 Every push to `main` is a release: `.github/workflows/publish.yml` tags the next patch
 version (`v0.1.0` → `v0.1.1`), runs `ci.yml` (lint, and the tests on Python 3.10–3.14 with
-the Lean release in `lean-toolchain`), builds, pushes the tag, and publishes to PyPI via
-trusted publishing (environment `pypi`). The version comes from git tags (hatch-vcs);
-there is no version in `pyproject.toml`. For a minor or major bump, tag the commit
-yourself and push both: `git tag v0.2.0 && git push origin main v0.2.0`.
-A failing check blocks the release, so run `devenv test` before pushing. Pull requests
-run `ci.yml` too.
+the Lean release in `lean-toolchain`), builds both distributions at that version (`lilproof`,
+and `lilproof-cli` pinned to it), pushes the tag, and publishes both to PyPI via trusted
+publishing (environment `pypi`). The version comes from git tags (hatch-vcs); there is no
+version in either `pyproject.toml`. For a minor or major bump, tag the commit yourself and
+push both: `git tag v0.2.0 && git push origin main v0.2.0`. A failing check blocks the
+release, so run `devenv test` before pushing.
+
+Work on a branch per issue and open a pull request (`gh pr create`, "Fixes #N") when the
+issue is done; pull requests run `ci.yml`.
 
 ## Follow-up work
 

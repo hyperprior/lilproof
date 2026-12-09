@@ -2,9 +2,10 @@
 
 lilproof proves properties of Python functions with Lean 4. You write the property as a
 Python function returning `bool`, mark it `@theorem`, and decorate the code with
-`@prove(theorem)`. When the module is imported, lilproof translates both functions (and
-every function they call) to Lean, and Lean's kernel proves the theorem holds for **every**
-input, not just sampled ones. A false theorem fails the import with a counterexample.
+`@prove(theorem)`. At build time, `lilproof check` translates both functions (and every
+function they call) to Lean, and Lean's kernel proves the theorem holds for **every** input,
+not just sampled ones; a false theorem fails the check with a counterexample. At runtime
+`@prove` only registers the claim, and `@requires` is the one runtime check.
 
 ## A complete example
 
@@ -28,24 +29,34 @@ def clamp(lo: int, hi: int, x: int) -> int:
     return max(lo, min(hi, x))
 ```
 
+More examples, each a runnable module with its theorems: `lilproof guide examples` lists
+them with a one-line summary (clamping, division, lists, missing values, records, exact
+ratios, ML preprocessing and metrics, ...), and `lilproof guide examples NAME` prints one.
+Start from the closest one to your domain.
+
 ## Workflow
 
 1. Write the function: pure, fully annotated, inside the subset below.
 2. Write each property as a `@theorem`: annotated positional parameters, returns `bool`,
    calls the function. It claims "returns True for every argument of these types".
-3. Stack `@prove(theorem)` on the function, one per theorem, and import the module.
-4. Read the outcome (see "Reading failures"). Fix the code, the theorem, or help the proof.
-5. Commit the `.lilproof/` directory next to the module: it records each proof, so users
-   and CI import without Lean. In CI run `LILPROOF=check pytest` (reruns every proof in Lean,
-   fails on unrecorded ones). `LILPROOF=prune pytest` deletes records no proof used.
+3. Stack `@prove(theorem)` on the function, one per theorem.
+4. Run `lilproof check` (from `lilproof-cli`: `uvx lilproof-cli check`; paths default to
+   `.`; it imports every module that imports lilproof).
+   Read the outcome (see "Reading failures"). Fix the code, the theorem, or help the proof.
+5. Commit the `.lilproof/` directory next to the module: it records each proof, so later
+   checks reuse it without Lean. In CI run `lilproof check --frozen` (reruns every proof in
+   Lean, fails on unrecorded ones, lists unused records). `--prune` deletes unused records.
 
 ## API
 
 - `@theorem`: marks a claim. Rejected at decoration: missing annotations, defaults,
   `*args`/`**kwargs`/keyword-only parameters, a return not annotated `bool`, lambdas.
-- `@prove(theorem, tactic=None)`: proves `theorem` at import; returns the function unchanged.
-  Raises `TypeError` if `theorem` is not marked `@theorem`, `Unsupported` for code outside
-  the subset, `ProofError` when the proof fails, `LeanNotFound` with no Lean and no record.
+- `@prove(theorem, tactic=None)`: registers the claim; returns the function unchanged.
+  Raises `TypeError` at once if `theorem` is not marked `@theorem`; everything else is
+  reported by `lilproof check`.
+- `check(func, *theorems)`: proves `func`'s registered claims now (all, or the ones given),
+  as `lilproof check` does. Raises `ProofError` when a proof fails, `Unsupported` for code
+  outside the subset, `LeanNotFound` with no Lean and no record.
 - `implies(p, q)`: logical implication. It is an ordinary call: `q` is evaluated even when
   `p` is false, so it cannot guard code that raises. Guard with `not p or q`, or an early
   `if not p: return True`.
@@ -109,8 +120,10 @@ Guard exactly the inputs the code cannot handle: `b == 0 or total(a, b) <= a`.
 - `Lean could not prove that it terminates`: a recursive call does not pass an argument that
   shrinks toward a base case on every path.
 - `Unsupported: file:line: ...`: the construct is outside the subset; the message names it.
-- `proved, but the proof is not recorded`: under `LILPROOF=check`; run without it to record,
-  then commit `.lilproof/`.
+- `proved, but the proof is not recorded`: under `--frozen`; run `lilproof check` without it
+  to record, then commit `.lilproof/`.
+- `cannot import path`: `lilproof check` imports each module that uses `@prove`; fix the
+  import error shown after it.
 
 ## Proof tactics
 
@@ -122,7 +135,7 @@ induction on each list, and for recursive functions induction following the recu
 
 ## Environment
 
-- `LILPROOF=check` (CI) or `LILPROOF=prune`; default: prove and record
+- `lilproof check [paths] [--frozen | --prune]`: the command; exit status 1 on any failure
 - `LILPROOF_DIR`: put all records in one directory
 - `LILPROOF_LEAN`: the `lean` binary (else `lean` on PATH, else `~/.elan/bin/lean`); a
   `lean-toolchain` file beside the module pins the release through elan
@@ -133,4 +146,5 @@ induction on each list, and for recursive functions induction following the recu
 Lean's kernel proved the theorem about the Lean translation of the Python source.
 Trusted: the translator (each construct means the same in both languages; anything it is not
 sure of is rejected), that the source on disk is the code that runs, and committed records
-until `LILPROOF=check` reruns them. Recursion is proved as if Python had no recursion limit.
+until `lilproof check --frozen` reruns them. Recursion is proved as if Python had no recursion
+limit.
