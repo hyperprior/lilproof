@@ -2435,31 +2435,29 @@ def translate(
     proof, and every later proof may use it: a general fact a specific theorem
     follows from, or one with a stronger induction hypothesis."""
     tr = _Translator(func)
-    proved: list[Declaration] = []
-    for lemma in lemmas:
-        proved.append(_theorem(tr, lemma, None, [_decl_name(d) for d in proved]))
-    tr.called_target = False  # the theorem itself must call `func`
+    # The theorem first, so `called_target` says whether it (not a lemma) reaches
+    # `func`; lemmas are named apart from any `def` of the same function.
+    names = [lean_name(f"{tr.function(lemma).name}'lemma") for lemma in lemmas]
     thm = tr.function(theorem)
-    main = _theorem(tr, theorem, tactic, [_decl_name(d) for d in proved])
+    main = _theorem(tr, theorem, tactic, names, lean_name(thm.name))
     if not tr.called_target:
         raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
+    proved = [
+        _theorem(tr, lemma, None, names[:i], name)
+        for i, (lemma, name) in enumerate(zip(lemmas, names))
+    ]
     program = Program(thm.name, thm.origin, list(tr.defs.values()), thm.params)
     program.lemmas = [(lemma, tr.function(lemma).params, d) for lemma, d in zip(lemmas, proved)]
     program.declarations += [*proved, main]
     return program
 
 
-def _decl_name(d: Declaration) -> str:
-    """The Lean name a `theorem` declaration declares."""
-    return d.text.split()[1]
-
-
 def _theorem(
-    tr: _Translator, theorem: types.FunctionType, tactic: str | None, lemmas: list[str]
+    tr: _Translator, theorem: types.FunctionType, tactic: str | None, lemmas: list[str], name: str
 ) -> Declaration:
-    """`theorem` as a Lean theorem: it holds (and evaluating it raises nothing)
-    for all arguments, proved by `tactic` or the default proof, which may use the
-    already proved `lemmas`."""
+    """`theorem` as a Lean theorem `name`: it holds (and evaluating it raises
+    nothing) for all arguments, proved by `tactic` or the default proof, which may
+    use the `lemmas` (proved before it)."""
     thm = tr.function(theorem)
     statement = tr.translate(thm, _param_env(thm.params))
     if tr.partial(thm):
@@ -2484,7 +2482,7 @@ def _theorem(
             tries += [f"(induction {n} using «lilproof'int_induction» <;> {tactic})" for n in ints]
         if len(tries) > 1:
             tactic = "first | " + " | ".join(tries)
-    head = f"theorem {lean_name(thm.name)} :"
+    head = f"theorem {name} :"
     if thm.params:
         head += f" ∀ {_binders(thm.params)}, {statement} := by\n"
         head += f"  intro {' '.join(lean_name(p) for p, _ in thm.params)}\n"

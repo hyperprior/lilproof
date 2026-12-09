@@ -120,7 +120,8 @@ Guard exactly the inputs the code cannot handle: `b == 0 or total(a, b) <= a`.
   about a mean); for loops, state an invariant with an `assert` as the last statement of the
   loop body (lilproof proves it and uses it after the loop); pass `tactic=` with Lean
   tactics. The error lists Lean's messages, each mapped to the Python function it is about,
-  then the generated Lean. A false lemma is reported as false, like the theorem.
+  then the generated Lean. A lemma Lean rejects is searched for a counterexample too, and
+  reported as false when sampling finds one.
 - `Lean could not prove that it terminates`: a recursive call does not pass an argument that
   shrinks toward a base case on every path.
 - `Unsupported: file:line: ...`: the construct is outside the subset; the message names it.

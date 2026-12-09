@@ -642,6 +642,30 @@ def test_lemmas_proved_first_and_used():
         )
 
 
+def bumped(x: int) -> int:
+    return x + 1
+
+
+def bump_twice(x: int) -> int:
+    return bumped(bumped(x))
+
+
+@theorem
+def bump_twice_is_monotone(x: int) -> bool:
+    return bump_twice(x) > x
+
+
+@theorem
+def bump_twice_adds_two(x: int) -> bool:
+    # Reaches `bumped` only through `bump_twice`, which the lemma translated first,
+    # and calls the lemma as a function as well.
+    return bump_twice_is_monotone(x) and bump_twice(x) == x + 2
+
+
+def test_lemmas_share_helpers_and_may_be_called():
+    check(prove(bump_twice_adds_two, using=[bump_twice_is_monotone])(bumped), bump_twice_adds_two)
+
+
 def test_recursion():
     check(prove(triangle_formula)(triangular), triangle_formula)
     check(prove(factorial_positive)(factorial), factorial_positive)
