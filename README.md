@@ -109,10 +109,10 @@ of those, built from:
 | `@dataclass(frozen=True)` and `NamedTuple` classes that only declare fields; `Row(a, b=…)`, `row.a`, `==` | a `structure`, its constructor and fields, derived equality |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
 | calls to other such functions | `def`s taking and returning any of these types |
-| `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` | `List Int` operations |
+| `list[int]`, `list[int \| None]`, `list[Row]` for a record `Row`; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
-| `min(xs)`, `max(xs)` | `List.min?`, `List.max?` |
+| `min(xs)`, `max(xs)` (of ints) | `List.min?`, `List.max?` |
 | `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
 | `for x in xs:` updating locals (no `break`, `continue`, `return`, or `else`) | `List.foldl` over a tuple of the locals it changes |
 

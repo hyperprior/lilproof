@@ -33,24 +33,29 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
-def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'index» {α : Type} (xs : List α) (i : Int) : Nat :=
   (if i < 0 then i + Int.ofNat xs.length else i).toNat
-def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
-def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'get» {α : Type} [Inhabited α] (xs : List α) (i : Int) : α :=
+  xs.getD («lilproof'index» xs i) default
+def «lilproof'clamp» {α : Type} (xs : List α) (i : Int) : Nat :=
   (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
-def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+def «lilproof'slice» {α : Type} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
-def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
+  xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «clean_age» («age» : Option Int) : Int :=
+  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
 
-theorem «stays_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «hi») → («lo» ≤ («clamp» «lo» «hi» «x») ∧ («clamp» «lo» «hi» «x») ≤ «hi»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+def «clean_age'ok» («age» : Option Int) : Bool :=
+  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
+
+theorem «keeps_plausible_ages» : ∀ («age» : Option Int), (((decide (((«age» ≠ (none : Option Int)) → ((«age» ≠ none) ∧ (((0 : Int) ≤ (Option.getD «age» 0)) → («age» ≠ none)))) ∧ ((«clean_age'ok» «age») = true)))) = true ∧ (((«age» ≠ (none : Option Int)) ∧ ((0 : Int) ≤ (Option.getD «age» 0) ∧ (Option.getD «age» 0) ≤ (120 : Int))) → ((some («clean_age» «age»)) = «age»))) := by
+  intro «age»
+  grind [«clean_age», «clean_age'ok»]
 
 end LilProof
 
-#print axioms LilProof.«stays_in_range»
+#print axioms LilProof.«keeps_plausible_ages»

@@ -33,24 +33,29 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
-def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'index» {α : Type} (xs : List α) (i : Int) : Nat :=
   (if i < 0 then i + Int.ofNat xs.length else i).toNat
-def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
-def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'get» {α : Type} [Inhabited α] (xs : List α) (i : Int) : α :=
+  xs.getD («lilproof'index» xs i) default
+def «lilproof'clamp» {α : Type} (xs : List α) (i : Int) : Nat :=
   (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
-def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+def «lilproof'slice» {α : Type} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
-def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
+  xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «midpoint» («lo» : Int) («hi» : Int) : Int :=
-  («lo» + ((«hi» - «lo») / (2 : Int)))
+def «is_leap» («year» : Int) : Bool :=
+  (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
 
-theorem «is_between» : ∀ («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → («lo» ≤ («midpoint» «lo» «hi») ∧ («midpoint» «lo» «hi») ≤ «hi»)) := by
-  intro «lo» «hi»
-  grind [«midpoint»]
+def «days_in_month» («year» : Int) («month» : Int) : Int :=
+  (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
+
+theorem «february_follows_leap_years» : ∀ («year» : Int), (let «leap'1» : Bool := decide ((«is_leap» «year») = true); (((«leap'1» = true) → ((«days_in_month» «year» (2 : Int)) = (29 : Int))) ∧ ((¬(«leap'1» = true)) → ((«days_in_month» «year» (2 : Int)) = (28 : Int))))) := by
+  intro «year»
+  grind [«is_leap», «days_in_month»]
 
 end LilProof
 
-#print axioms LilProof.«is_between»
+#print axioms LilProof.«february_follows_leap_years»

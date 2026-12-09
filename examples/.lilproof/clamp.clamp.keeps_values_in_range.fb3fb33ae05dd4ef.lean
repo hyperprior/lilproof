@@ -33,24 +33,26 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
-def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'index» {α : Type} (xs : List α) (i : Int) : Nat :=
   (if i < 0 then i + Int.ofNat xs.length else i).toNat
-def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
-def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'get» {α : Type} [Inhabited α] (xs : List α) (i : Int) : α :=
+  xs.getD («lilproof'index» xs i) default
+def «lilproof'clamp» {α : Type} (xs : List α) (i : Int) : Nat :=
   (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
-def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+def «lilproof'slice» {α : Type} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
-def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
+  xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
+  (Max.max «lo» (Min.min «hi» «x»))
 
-theorem «keeps_values_already_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), (((List.all «xs» (fun «x'1» => decide («lo» ≤ «x'1» ∧ «x'1» ≤ «hi»))) = true) → ((«clip» «xs» «lo» «hi») = «xs»)) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+theorem «keeps_values_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «x» ∧ «x» ≤ «hi») → ((«clamp» «lo» «hi» «x») = «x»)) := by
+  intro «lo» «hi» «x»
+  grind [«clamp»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_values_already_in_range»
+#print axioms LilProof.«keeps_values_in_range»

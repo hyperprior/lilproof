@@ -7,6 +7,8 @@ import inspect
 import random
 import sys
 import textwrap
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from conftest import needs_lean
 
@@ -21,6 +23,7 @@ FLAG = "flag"  # a bool parameter
 ITEMS = "items"  # a list[int] parameter
 MAYBE = "maybe"  # an int | None parameter
 ROW = "row"  # a Row (frozen dataclass) parameter
+ROWS = "rows"  # a list[Row] parameter
 MAX_GROWTH = 20  # characters of Lean per character of Python (ok defs repeat values)
 
 
@@ -32,6 +35,7 @@ class Generator:
         self.int_helpers: list[str] = []
         self.bool_helpers: list[str] = []
         self.list_helpers: list[str] = []
+        self.row_names: list[str] = []  # rows bound by an enclosing comprehension or loop
 
     def int_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
@@ -97,7 +101,7 @@ class Generator:
                 return ITEMS
             n = r.randint(0, 3)
             return "[" + ", ".join(self.int_expr(names, 0) for _ in range(n)) + "]"
-        kinds = ["concat", "slice", "comprehension"]
+        kinds = ["concat", "slice", "comprehension", "fields"]
         if self.list_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -108,6 +112,11 @@ class Generator:
                 return f"{self.list_expr(names, depth - 1)}[{lo}:{hi}]"
             case "comprehension":
                 return "[" + self.comprehension(names, depth - 1, "int") + "]"
+            case "fields":
+                rows = self.rows_expr(names, depth - 1)
+                with self.row_in_scope():
+                    elt = self.int_expr(names, depth - 1)
+                return f"[{elt} for w in {rows}]"
             case "call":
                 return f"{r.choice(self.list_helpers)}({self.call_args(names, depth - 1)})"
         raise AssertionError
@@ -184,7 +193,19 @@ class Generator:
             case "row":
                 if r.random() < 0.4:
                     return f"{self.row_expr(names, depth - 1)}.ok"
+                if r.random() < 0.3:
+                    rows = self.rows_expr(names, depth - 1)
+                    return (
+                        f"({self.row_expr(names, depth - 1)} {r.choice(['in', 'not in'])} {rows})"
+                    )
+                if r.random() < 0.3:
+                    rows = self.rows_expr(names, depth - 1)
+                    with self.row_in_scope():
+                        test = self.bool_expr(names, depth - 1)
+                    return f"{r.choice(['any', 'all'])}({test} for w in {rows})"
                 op = r.choice(["==", "!="])
+                if r.random() < 0.3:
+                    return f"({self.rows_expr(names, depth - 1)} {op} {self.rows_expr(names, depth - 1)})"
                 return f"({self.row_expr(names, depth - 1)} {op} {self.row_expr(names, depth - 1)})"
         raise AssertionError
 
@@ -198,29 +219,57 @@ class Generator:
                 self.list_expr(names, depth),
                 optional,
                 self.row_expr(names, depth),
+                self.rows_expr(names, depth),
             ]
         )
 
     def optional(self, names: list[str], depth: int) -> str:
         return self.rng.choice([MAYBE, "None", self.int_expr(names, depth)])
 
+    @contextmanager
+    def row_in_scope(self) -> Iterator[None]:
+        """The row `w`, bound by a comprehension or loop, may be used."""
+        self.row_names.append("w")
+        try:
+            yield
+        finally:
+            self.row_names.pop()
+
     def row_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
         if depth == 0 or r.random() < 0.4:
-            return ROW
+            return r.choice([ROW, *self.row_names])
         fields = {
             "a": self.int_expr(names, depth - 1),
             "b": self.optional(names, depth - 1),
             "ok": self.bool_expr(names, depth - 1),
         }
-        match r.choice(["positional", "keywords", "ifexp"]):
+        match r.choice(["positional", "keywords", "ifexp", "index"]):
             case "positional":
                 return f"Row({', '.join(fields.values())})"
             case "keywords":
                 order = r.sample(list(fields), len(fields))
                 return f"Row({', '.join(f'{k}={fields[k]}' for k in order)})"
+            case "index":  # IndexError when out of range
+                return f"{self.rows_expr(names, depth - 1)}[{fields['a']}]"
         sub = self.row_expr(names, depth - 1)
         return f"({sub} if {fields['ok']} else {self.row_expr(names, depth - 1)})"
+
+    def rows_expr(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if depth <= 0 or r.random() < 0.4:
+            if r.random() < 0.7:
+                return ROWS
+            return "[" + ", ".join(self.row_expr(names, 0) for _ in range(r.randint(1, 2))) + "]"
+        match r.choice(["concat", "slice", "filter"]):
+            case "concat":
+                return f"({self.rows_expr(names, depth - 1)} + {self.rows_expr(names, depth - 1)})"
+            case "slice":
+                lo, hi = (r.choice(["", self.int_expr(names, 1)]) for _ in range(2))
+                return f"{self.rows_expr(names, depth - 1)}[{lo}:{hi}]"
+        with self.row_in_scope():
+            test = self.bool_expr(names, depth - 1)
+        return f"[w for w in {self.rows_expr(names, depth - 1)} if {test}]"
 
     def expr(self, returns: str, names: list[str], depth: int) -> str:
         if returns == "int":
@@ -258,8 +307,14 @@ class Generator:
                         lines += ["    " + s for s in self.branch(returns, names, level)]
                 case "for":
                     # Locals the body changes are carried through a fold.
-                    lines.append(f"for v in {self.iterable(names, 1)}:")
-                    lines += ["    " + s for s in self.assignments([*names, "v"], names)]
+                    if r.random() < 0.3:
+                        lines.append(f"for w in {self.rows_expr(names, 1)}:")
+                        with self.row_in_scope():
+                            body = self.assignments(names, names)
+                    else:
+                        lines.append(f"for v in {self.iterable(names, 1)}:")
+                        body = self.assignments([*names, "v"], names)
+                    lines += ["    " + s for s in body]
         lines.append(f"return {self.expr(returns, names, 2)}")
         return lines
 
@@ -296,6 +351,7 @@ class Generator:
                 f"{ITEMS}: list[int]",
                 f"{MAYBE}: int | None",
                 f"{ROW}: Row",
+                f"{ROWS}: list[Row]",
             ]
         )
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
@@ -350,11 +406,18 @@ def _lean_value(v: object) -> str:
 
 
 def _lean_args(args: list[object]) -> list[str]:
-    """Lean arguments for (x, y, z, flag, items, maybe, row); `maybe`'s int is `some`."""
+    """Lean arguments for (x, y, z, flag, items, maybe, row, rows); `maybe`'s int is `some`."""
     out = list(map(_lean_value, args))
-    if args[-2] is not None:
-        out[-2] = f"(some {out[-2]})"
+    if args[5] is not None:
+        out[5] = f"(some {out[5]})"
+    out[7] = f"([{', '.join(map(_lean_value, args[7]))}] : List «Row»)"
     return out
+
+
+def _row(module, rng: random.Random) -> object:
+    return module.Row(
+        rng.randint(-3, 3), rng.choice([None, rng.randint(-3, 3)]), rng.random() < 0.5
+    )
 
 
 @needs_lean
@@ -378,8 +441,8 @@ def test_lean_computes_what_python_computes(tmp_path):
             args.append(rng.choice([True, False]))
             args.append([rng.randint(-5, 5) for _ in range(rng.choice([0, 1, 2, 3, 5]))])
             args.append(rng.choice([None, rng.randint(-3, 3)]))
-            b = rng.choice([None, rng.randint(-3, 3)])
-            args.append(module.Row(rng.randint(-3, 3), b, rng.random() < 0.5))
+            args.append(_row(module, rng))
+            args.append([_row(module, rng) for _ in range(rng.choice([0, 1, 2, 3]))])
             try:
                 result = f(*args)
             except (ZeroDivisionError, IndexError, ValueError, TypeError):

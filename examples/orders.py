@@ -46,5 +46,15 @@ def price(o: Order) -> Line:
     return Line(o, total)
 
 
+def sane_orders_never_owe_negative(orders: list[Order]) -> bool:
+    return implies(all(is_sane(o) for o in orders), total_due(orders) >= 0)
+
+
+@prove(sane_orders_never_owe_negative)
+def total_due(orders: list[Order]) -> int:
+    return sum(price(o).total for o in orders)
+
+
 if __name__ == "__main__":
     print(price(Order(3, 250, coupon=100)))  # Line(order=Order(...), total=650)
+    print(total_due([Order(3, 250, coupon=100), Order(1, 99, coupon=None)]))  # 749

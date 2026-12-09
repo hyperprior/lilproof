@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import INT, LIST, OPT, PROP, Program, _Record, translate
+from ._translate import INT, LIST, OPT, PROP, Program, _ListOf, _Record, translate
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -280,6 +280,10 @@ _BUDGET = 20_000
 def _probes(typ: str) -> tuple[object, ...]:
     if isinstance(typ, _Record):
         return _record_probes(typ)
+    if isinstance(typ, _ListOf) and typ != LIST:
+        # Every element alone, then a few longer lists, repeats included.
+        items = _probes(typ.elem)
+        return ((), *((x,) for x in items), (items[0], items[0]), items[1:4], items[-3:])
     return {INT: _INT_PROBES, LIST: _LIST_PROBES, OPT: _OPTIONAL_PROBES, PROP: _BOOL_PROBES}[typ]
 
 

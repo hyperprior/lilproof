@@ -33,27 +33,28 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
-def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'index» {α : Type} (xs : List α) (i : Int) : Nat :=
   (if i < 0 then i + Int.ofNat xs.length else i).toNat
-def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
-def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'get» {α : Type} [Inhabited α] (xs : List α) (i : Int) : α :=
+  xs.getD («lilproof'index» xs i) default
+def «lilproof'clamp» {α : Type} (xs : List α) (i : Int) : Nat :=
   (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
-def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+def «lilproof'slice» {α : Type} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
-def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
+  xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clean_age» («age» : Option Int) : Int :=
-  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
+def «spread» («x» : Int) («y» : Int) : Int :=
+  (((«x» * «x») + («y» * «y»)) - (((2 : Int) * «x») * «y»))
 
-def «clean_age'ok» («age» : Option Int) : Bool :=
-  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
-
-theorem «is_valid» : ∀ («age» : Option Int), (((decide ((«clean_age'ok» «age») = true))) = true ∧ ((0 : Int) ≤ («clean_age» «age») ∧ («clean_age» «age») ≤ (120 : Int))) := by
-  intro «age»
-  grind [«clean_age», «clean_age'ok»]
+theorem «never_negative» : ∀ («x» : Int) («y» : Int), ((«spread» «x» «y») ≥ (0 : Int)) := by
+  intro «x» «y»
+  unfold spread
+  have h : 0 ≤ (x - y) * (x - y) := by grind
+  grind
 
 end LilProof
 
-#print axioms LilProof.«is_valid»
+#print axioms LilProof.«never_negative»

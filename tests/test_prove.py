@@ -166,6 +166,21 @@ def reversed_segment(s: Segment) -> Segment:
     return Segment(end=s.start, start=Pt(s.end.x, y=s.end.y))
 
 
+def revenue(orders: list[Order]) -> int:
+    return sum(o.quantity * o.unit_price for o in orders)
+
+
+def rushed(orders: list[Order]) -> list[Order]:
+    return [o for o in orders if o.rush]
+
+
+def discounts(orders: list[Order]) -> list[int | None]:
+    out: list[int | None] = []
+    for o in orders:
+        out = out + [o.discount]
+    return out
+
+
 def fill_age(age: int | None) -> int:
     if age is None:
         return 0
@@ -259,6 +274,18 @@ def facts() -> bool:
         and Order(1, 2, True, None, [3]) != Order(1, 2, True, 0, [3])
         and reversed_segment(Segment(Pt(1, 2), Pt(3, 4))) == Segment(Pt(3, 4), Pt(1, 2))
         and reversed_segment(Segment(Pt(1, 2), Pt(3, 4))).start.y == 4
+        and revenue([Order(2, 3, False, None, []), Order(-1, 5, True, 2, [1])]) == 1
+        and rushed([Order(2, 3, False, None, []), Order(-1, 5, True, 2, [1])])
+        == [Order(-1, 5, True, 2, [1])]
+        and rushed([]) == []
+        and discounts([Order(2, 3, False, None, []), Order(-1, 5, True, 2, [1])]) == [None, 2]
+        and None in discounts([Order(2, 3, False, None, [])])
+        and 2 not in discounts([Order(2, 3, False, None, [])])
+        and Order(1, 1, True, None, [])
+        in [Order(0, 1, True, None, []), Order(1, 1, True, None, [])]
+        and [Order(0, 1, True, None, []), Order(1, 1, True, None, [])][-1].quantity == 1
+        and [Order(0, 1, True, None, []), Order(1, 1, True, None, [])][1:]
+        == [Order(1, 1, True, None, [])]
     )
 
 
@@ -360,6 +387,21 @@ def test_records():
     with pytest.raises(ProofError, match="returns False") as e:
         prove(total_is_non_negative)(order_total)
     assert order_total(e.value.counterexample["o"]) < 0
+
+
+def only_rushed_kept(orders: list[Order]) -> bool:
+    return all(o.rush for o in rushed(orders))
+
+
+def revenue_is_non_negative(orders: list[Order]) -> bool:
+    return revenue(orders) >= 0
+
+
+def test_lists_of_records():
+    prove(only_rushed_kept)(rushed)
+    with pytest.raises(ProofError, match="returns False") as e:
+        prove(revenue_is_non_negative)(revenue)
+    assert revenue(e.value.counterexample["orders"]) < 0
 
 
 LIMIT: Final = 10

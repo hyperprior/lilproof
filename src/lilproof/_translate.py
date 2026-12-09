@@ -22,15 +22,31 @@ import typing
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
+
+class _ListOf(str):
+    """A list type: its Lean type, `List T`, which also carries `T`."""
+
+    elem: str
+
+
+def _list(elem: str | None) -> _ListOf | None:
+    """`list[elem]`, for elements lilproof can hold in a list: ints, `int | None`s
+    and records. None for others (bools, nested lists)."""
+    if elem not in (INT, OPT) and not isinstance(elem, _Record):
+        return None
+    typ = _ListOf(f"List {_lean_type(elem)}" if elem != OPT else f"List ({OPT})")
+    typ.elem = elem
+    return typ
+
+
 INT, PROP = "Int", "Prop"
-LIST = "List Int"  # list[int]
 RANGE = "range"  # range(...): iterated like a list of ints, but no list operations
 OPT = "Option Int"  # int | None
 NAMESPACE = "LilProof"
 
 _TYPES = {"int": INT, "bool": PROP}
-_PYTHON = {INT: "int", PROP: "bool", LIST: "list[int]", RANGE: "range", OPT: "int | None"}
-_LEAN_TYPES = {INT: "Int", PROP: "Bool", LIST: "List Int", RANGE: "List Int", OPT: "Option Int"}
+_PYTHON = {INT: "int", PROP: "bool", RANGE: "range", OPT: "int | None"}
+_LEAN_TYPES = {INT: "Int", PROP: "Bool", RANGE: "List Int", OPT: "Option Int"}
 _NONE = "(none : Option Int)"
 
 
@@ -44,11 +60,16 @@ class _Record(str):
 
 
 def _lean_type(typ: str) -> str:
-    return _LEAN_TYPES.get(typ, typ)  # a record's type is its structure's name
+    return _LEAN_TYPES.get(typ, typ)  # a list's or record's type is its Lean type
 
 
 def _python(typ: str) -> str:
+    if isinstance(typ, _ListOf):
+        return f"list[{_python(typ.elem)}]"
     return _PYTHON.get(typ) or typ.cls.__name__
+
+
+LIST = _list(INT)  # list[int]
 
 
 def _as_value(code: str, typ: str) -> str:
@@ -184,14 +205,16 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
-def «lilproof'index» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'index» {{α : Type}} (xs : List α) (i : Int) : Nat :=
   (if i < 0 then i + Int.ofNat xs.length else i).toNat
-def «lilproof'get» (xs : List Int) (i : Int) : Int := xs.getD («lilproof'index» xs i) 0
-def «lilproof'clamp» (xs : List Int) (i : Int) : Nat :=
+def «lilproof'get» {{α : Type}} [Inhabited α] (xs : List α) (i : Int) : α :=
+  xs.getD («lilproof'index» xs i) default
+def «lilproof'clamp» {{α : Type}} (xs : List α) (i : Int) : Nat :=
   (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
-def «lilproof'slice» (xs : List Int) (a b : Int) : List Int :=
+def «lilproof'slice» {{α : Type}} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
-def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproof'clamp» xs a)
+def «lilproof'drop» {{α : Type}} (xs : List α) (a : Int) : List α :=
+  xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 """
@@ -306,8 +329,8 @@ def _type(annotation: ast.expr | None, scope: dict[str, object]) -> str | None:
             return _TYPES[name]
         case ast.Name(id=name) if isinstance(scope.get(name), type):
             return _runtime_type(scope[name])
-        case ast.Subscript(value=ast.Name(id="list"), slice=ast.Name(id="int")):
-            return LIST
+        case ast.Subscript(value=ast.Name(id="list"), slice=elem):
+            return _list(_type(elem, scope))
         case (
             ast.BinOp(left=ast.Name(id="int"), op=ast.BitOr(), right=ast.Constant(value=None))
             | ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=ast.Name(id="int"))
@@ -325,8 +348,8 @@ def _runtime_type(t: object) -> str | None:
     if t is int or t is bool:
         return INT if t is int else PROP
     origin, args = typing.get_origin(t), typing.get_args(t)
-    if origin is list and args == (int,):
-        return LIST
+    if origin is list and len(args) == 1:
+        return _list(_runtime_type(args[0]))
     if origin in (typing.Union, types.UnionType) and set(args) == {int, type(None)}:
         return OPT
     if isinstance(t, type) and (dataclasses.is_dataclass(t) or _is_named_tuple(t)):
@@ -478,9 +501,15 @@ class _Translator:
                 raise Unsupported(f"{f.origin}: two different functions are both named `{f.name}`")
             self.parsed[f.obj] = f
             for _, t in [*f.params, ("", f.returns)]:
-                if isinstance(t, _Record):
-                    self.structure(t)
+                self.declare(t)
         return self.parsed[fn]
+
+    def declare(self, typ: str) -> None:
+        """Emit the `structure`s that `typ` mentions."""
+        if isinstance(typ, _ListOf):
+            typ = typ.elem
+        if isinstance(typ, _Record):
+            self.structure(typ)
 
     def structure(self, rec: _Record) -> None:
         """Emit `rec` as a Lean `structure`, after the records in its fields.
@@ -490,14 +519,14 @@ class _Translator:
         if rec.cls in self.defs:
             return
         for _, t in rec.fields:
-            if isinstance(t, _Record):
-                self.structure(t)
+            self.declare(t)
         other = self.lean_names.setdefault(rec.cls.__name__, rec.cls)
         if other is not rec.cls:
             raise Unsupported(f"{rec.origin}: two different things are both named `{rec}`")
         fields = "".join(f"\n  {lean_name(n)} : {_lean_type(t)}" for n, t in rec.fields)
         self.defs[rec.cls] = Declaration(
-            rec.origin, f"@[ext, grind ext] structure {rec} where{fields}\nderiving DecidableEq\n"
+            rec.origin,
+            f"@[ext, grind ext] structure {rec} where{fields}\nderiving DecidableEq, Inhabited\n",
         )
 
     def fail(self, fn: _Function, node: ast.AST, message: str) -> Unsupported:
@@ -613,8 +642,9 @@ class _Translator:
                 case ast.Return(value=None):
                     raise self.fail(fn, s, "must return a value")
                 case ast.Return(value=value):
-                    if fn.returns == OPT:
-                        code, typ = self.expect(fn, value, env, OPT), OPT  # `int` becomes `some`
+                    if fn.returns == OPT or isinstance(fn.returns, _ListOf):
+                        # `int` becomes `some`; `[]` takes the declared type
+                        code, typ = self.expect(fn, value, env, fn.returns), fn.returns
                     else:
                         code, typ = self.expr(fn, value, env)
                     if typ != fn.returns:
@@ -651,7 +681,8 @@ class _Translator:
                 ):
                     typ = _type(ann, fn.obj.__globals__)
                     if typ is None:
-                        raise self.fail(fn, s, "annotate locals as `int` or `bool`")
+                        raise self.fail(fn, s, "unsupported type for a local")
+                    self.declare(typ)
                     guard = self.ok(fn, value, env) if self.ok_mode else None
                     value = (self.expect(fn, value, env, typ), typ)
                     return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
@@ -705,7 +736,7 @@ class _Translator:
         carried = [(v, env[v][1]) for v in sorted(changed) if v in env]
         if any(t == RANGE for _, t in carried):
             raise self.fail(fn, node, "a range cannot be reassigned in a loop")
-        items = self.items(fn, iterable, env)
+        items, elem = self.items(fn, iterable, env)
         state_type = " × ".join(_lean_type(t) for _, t in carried) or "Unit"
         init = _tuple([_as_value(env[v][0], t) for v, t in carried])
 
@@ -731,14 +762,14 @@ class _Translator:
             s, x = self.fresh("state"), self.fresh(name)
             inner = {k: v for k, v in env.items() if k not in changed}
             lets = unpack(f"{s}.1" if ok else s, inner)
-            inner[name] = (x, INT)
+            inner[name] = (x, elem)
             with self.mode(ok=False):
                 value = self.block(fn, body, inner, str, repack)
             if ok:
                 body_ok = self.block(fn, body, inner, str, lambda _: "true")
                 value = f"({value}, {s}.2 && {body_ok})"
             typ = f"({state_type}) × Bool" if ok else state_type
-            return f"(fun ({s} : {typ}) ({x} : Int) => {lets} {value})"
+            return f"(fun ({s} : {typ}) ({x} : {_lean_type(elem)}) => {lets} {value})"
 
         after = {k: v for k, v in env.items() if k not in changed and k != name}
         if self.ok_mode:
@@ -897,7 +928,10 @@ class _Translator:
 
     def expect(self, fn: _Function, node: ast.expr, env: _Env, typ: str) -> str:
         """`node`, which must have type `typ`. An `int` is accepted as an
-        `int | None`: that never raises. The reverse is `as_int`'s job."""
+        `int | None`: that never raises. The reverse is `as_int`'s job. `[]`
+        is a list of any type."""
+        if isinstance(node, ast.List) and not node.elts and isinstance(typ, _ListOf):
+            return f"([] : {typ})"
         code, actual = self.expr(fn, node, env)
         if actual == INT and typ == OPT:
             return f"(some {code})"
@@ -935,7 +969,9 @@ class _Translator:
             case ast.BinOp(left=l, right=r) if _partial_op(node):
                 divisor = self.as_int(fn, r, env)
                 return _conj(self.int_ok(fn, l, env), self.int_ok(fn, r, env), f"({divisor} ≠ 0)")
-            case ast.BinOp(left=l, op=ast.Add(), right=r) if self.expr(fn, l, env)[1] == LIST:
+            case ast.BinOp(left=l, op=ast.Add(), right=r) if isinstance(
+                self.expr(fn, l, env)[1], _ListOf
+            ):
                 return _conj(self.ok(fn, l, env), self.ok(fn, r, env))
             case ast.BinOp(left=l, right=r):
                 return _conj(self.int_ok(fn, l, env), self.int_ok(fn, r, env))
@@ -951,9 +987,10 @@ class _Translator:
                 # `a < b < c` evaluates `c` only if `a < b` holds; ordering an
                 # `int | None` raises TypeError when it is None.
                 values = [left, *comparators]
+                operands = self.operands(fn, values, env)
                 acc = None
                 for i in range(len(ops), 0, -1):
-                    a, b = self.expr(fn, values[i - 1], env), self.expr(fn, values[i], env)
+                    a, b = operands[i - 1], operands[i]
                     if acc is not None:
                         acc = f"(({self.compare(fn, node, ops[i - 1], a, b)}) → {acc})"
                     ordering = isinstance(ops[i - 1], (ast.Lt, ast.LtE, ast.Gt, ast.GtE))
@@ -991,7 +1028,7 @@ class _Translator:
                 parts = [(self.int_ok if ints else self.ok)(fn, a, env) for a in args]
                 parts += [self.ok(fn, k.value, env) for k in keywords]
                 if callee in (builtins.min, builtins.max) and len(args) == 1:
-                    parts.append(f"({self.items(fn, args[0], env)} ≠ [])")  # else ValueError
+                    parts.append(f"({self.items(fn, args[0], env)[0]} ≠ [])")  # else ValueError
                 if isinstance(callee, types.FunctionType) and callee is not implies:
                     f = self.function(callee)
                     if self.partial(f):
@@ -1034,24 +1071,46 @@ class _Translator:
                 pass
             case _:
                 raise self.fail(fn, node, "only one `for <name> in ...` is supported")
-        source = self.items(fn, it, env)
+        source, elem = self.items(fn, it, env)
         var = self.fresh(name)
-        inner = {**env, name: (var, INT)}
+        inner = {**env, name: (var, elem)}
         if filtered and ifs:
             cond = _conj(*(self.expect(fn, c, inner, PROP) for c in ifs))
             source = f"(List.filter (fun {var} => decide {cond}) {source})"
         return source, inner, var
 
-    def items(self, fn: _Function, node: ast.expr, env: _Env) -> str:
-        """What `for x in <node>` iterates over: a `list[int]`, a `range`, or a
-        generator expression, as a Lean `List Int`."""
+    def items(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
+        """What `for x in <node>` iterates over: a list, a `range`, or a
+        generator expression, as a Lean `List`; and the type of its elements."""
         if isinstance(node, ast.GeneratorExp):
             source, inner, var = self.generator(fn, node, env)
-            return f"(List.map (fun {var} => {self.expect(fn, node.elt, inner, INT)}) {source})"
+            code, elem = self.expr(fn, node.elt, inner)
+            if _list(elem) is None:
+                raise self.fail(fn, node.elt, f"a generator of {_python(elem)}s is not supported")
+            return f"(List.map (fun {var} => {code}) {source})", elem
         code, typ = self.expr(fn, node, env)
-        if typ not in (LIST, RANGE):
-            raise self.fail(fn, node, "only a list[int], a range or a generator can be iterated")
+        if typ == RANGE:
+            return code, INT
+        if not isinstance(typ, _ListOf):
+            raise self.fail(fn, node, "only a list, a range or a generator can be iterated")
+        return code, typ.elem
+
+    def int_items(self, fn: _Function, node: ast.expr, env: _Env) -> str:
+        """`items`, which must be ints (for `sum`, `min`, `max`)."""
+        code, elem = self.items(fn, node, env)
+        if elem != INT:
+            raise self.fail(fn, node, f"expected ints, not {_python(elem)}s")
         return code
+
+    def operands(self, fn: _Function, nodes: list[ast.expr], env: _Env) -> list[tuple[str, str]]:
+        """A comparison's operands; a `[]` takes the list type of one it is compared with."""
+        out = [self.expr(fn, n, env) for n in nodes]
+        for i, n in enumerate(nodes):
+            if isinstance(n, ast.List) and not n.elts:
+                near = [t for _, t in out[max(i - 1, 0) : i + 2] if isinstance(t, _ListOf)]
+                typ = next((t for t in near if t != LIST), LIST)
+                out[i] = (f"([] : {typ})", typ)
+        return out
 
     def compare(
         self, fn: _Function, node: ast.AST, op: ast.cmpop, a: tuple[str, str], b: tuple[str, str]
@@ -1059,13 +1118,13 @@ class _Translator:
         (lhs, ta), (rhs, tb) = a, b
         if isinstance(op, (ast.Is, ast.IsNot)) and _NONE in (lhs, rhs) and {ta, tb} == {OPT}:
             return f"{lhs} {'=' if isinstance(op, ast.Is) else '≠'} {rhs}"
-        if isinstance(op, (ast.In, ast.NotIn)) and ta == INT and tb in (LIST, RANGE):
-            return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
-        if (
-            isinstance(op, (ast.Eq, ast.NotEq))
-            and ta == tb
-            and (ta == LIST or isinstance(ta, _Record))
-        ):
+        if isinstance(op, (ast.In, ast.NotIn)) and (tb == RANGE or isinstance(tb, _ListOf)):
+            elem = INT if tb == RANGE else tb.elem
+            if ta == INT and elem == OPT:
+                lhs, ta = f"(some {lhs})", OPT
+            if ta == elem:
+                return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
+        if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb and isinstance(ta, (_ListOf, _Record)):
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
         if isinstance(op, (ast.Eq, ast.NotEq)) and OPT in (ta, tb) and {ta, tb} <= {INT, OPT}:
             # None equals only None, and `==` never raises.
@@ -1108,8 +1167,8 @@ class _Translator:
                 return f"(¬{self.expect(fn, a, env, PROP)})", PROP
             case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
                 lhs, typ = self.expr(fn, l, env)  # once: operands nest
-                if isinstance(op, ast.Add) and typ == LIST:
-                    return f"({lhs} ++ {self.expect(fn, r, env, LIST)})", LIST
+                if isinstance(op, ast.Add) and isinstance(typ, _ListOf):
+                    return f"({lhs} ++ {self.expect(fn, r, env, typ)})", typ
                 if typ == OPT:
                     lhs = f"(Option.getD {lhs} 0)"  # None raises TypeError; see `ok`
                 elif typ != INT:
@@ -1141,40 +1200,49 @@ class _Translator:
                 sep = " ∧ " if isinstance(op, ast.And) else " ∨ "
                 return "(" + sep.join(self.expect(fn, v, env, PROP) for v in values) + ")", PROP
             case ast.Compare(left=left, ops=ops, comparators=comparators):
-                operands = [self.expr(fn, n, env) for n in [left, *comparators]]
+                operands = self.operands(fn, [left, *comparators], env)
                 terms = [
                     self.compare(fn, node, op, operands[i], operands[i + 1])
                     for i, op in enumerate(ops)
                 ]
                 return "(" + " ∧ ".join(terms) + ")", PROP
             case ast.List(elts=elts, ctx=ast.Load()):
-                return (
-                    f"([{', '.join(self.expect(fn, e, env, INT) for e in elts)}] : List Int)",
-                    LIST,
-                )
+                kinds = {self.expr(fn, e, env)[1] for e in elts} or {INT}
+                elem = OPT if kinds == {INT, OPT} else next(iter(kinds))
+                typ = _list(elem)
+                if typ is None or (len(kinds) > 1 and elem != OPT):
+                    raise self.fail(
+                        fn, node, "a list's items must be ints, `int | None`s or one record type"
+                    )
+                codes = ", ".join(self.expect(fn, e, env, elem) for e in elts)
+                return f"([{codes}] : {typ})", typ
             case ast.ListComp(elt=elt):
                 source, inner, var = self.generator(fn, node, env)
-                return (
-                    f"(List.map (fun {var} => {self.expect(fn, elt, inner, INT)}) {source})",
-                    LIST,
-                )
+                code, elem = self.expr(fn, elt, inner)
+                typ = _list(elem)
+                if typ is None:
+                    raise self.fail(fn, elt, f"a list of {_python(elem)}s is not supported")
+                return f"(List.map (fun {var} => {code}) {source})", typ
             case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi, step=None)):
                 self.helpers.add("«lilproof'clamp»")
-                xs = self.expect(fn, v, env, LIST)
+                xs, typ = self.expr(fn, v, env)
+                if not isinstance(typ, _ListOf):
+                    raise self.fail(fn, node, "only a list can be sliced")
                 start = "(0 : Int)" if lo is None else self.expect(fn, lo, env, INT)
                 if hi is None:
                     self.helpers.add("«lilproof'drop»")
-                    return f"(«lilproof'drop» {xs} {start})", LIST
+                    return f"(«lilproof'drop» {xs} {start})", typ
                 self.helpers.add("«lilproof'slice»")
-                return f"(«lilproof'slice» {xs} {start} {self.expect(fn, hi, env, INT)})", LIST
+                return f"(«lilproof'slice» {xs} {start} {self.expect(fn, hi, env, INT)})", typ
             case ast.Subscript(slice=ast.Slice()):
                 raise self.fail(fn, node, "slices with a step are not supported")
             case ast.Subscript(value=v, slice=i):
                 xs, typ = self.expr(fn, v, env)
-                if typ not in (LIST, RANGE):
-                    raise self.fail(fn, node, "only a list[int] or a range can be indexed")
+                if typ != RANGE and not isinstance(typ, _ListOf):
+                    raise self.fail(fn, node, "only a list or a range can be indexed")
                 self.helpers.update(("«lilproof'get»", "«lilproof'index»"))
-                return f"(«lilproof'get» {xs} {self.as_int(fn, i, env)})", INT
+                elem = INT if typ == RANGE else typ.elem
+                return f"(«lilproof'get» {xs} {self.as_int(fn, i, env)})", elem
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 cond = self.expect(fn, test, env, PROP)
                 yes, typ = self.expr(fn, body, env)
@@ -1220,16 +1288,15 @@ class _Translator:
             return f"({p} → {q})", PROP
         if callee in (builtins.min, builtins.max) and len(args) == 1:
             # Raises ValueError on an empty list, which `ok` rules out.
-            source = self.items(fn, args[0], env)
+            source = self.int_items(fn, args[0], env)
             fold = "List.min?" if callee is builtins.min else "List.max?"
             return f"(({fold} {source}).getD (0 : Int))", INT
         if callee in (builtins.sum, builtins.len) and len(args) == 1:
-            source = self.items(fn, args[0], env)
             if callee is builtins.sum:
-                return f"(List.sum {source})", INT
+                return f"(List.sum {self.int_items(fn, args[0], env)})", INT
             if isinstance(args[0], ast.GeneratorExp):
                 raise self.fail(fn, node, "a generator has no len()")
-            return f"(Int.ofNat (List.length {source}))", INT
+            return f"(Int.ofNat (List.length {self.items(fn, args[0], env)[0]}))", INT
         if callee in (builtins.any, builtins.all) and len(args) == 1:
             if not isinstance(args[0], (ast.GeneratorExp, ast.ListComp)):
                 raise self.fail(fn, node, f"{name} needs a comprehension of bools")
@@ -1411,7 +1478,7 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     defs = [*tr.def_names, *sorted(tr.helpers)]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
-        lists = [lean_name(p) for p, t in thm.params if t == LIST]
+        lists = [lean_name(p) for p, t in thm.params if isinstance(t, _ListOf)]
         if lists:
             # Facts about whole lists often need induction; try each list.
             tries = [tactic, *(f"(induction {xs} <;> {tactic})" for xs in lists)]
