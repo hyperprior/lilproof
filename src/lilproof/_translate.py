@@ -1498,6 +1498,10 @@ class _Translator:
                 elif method == "split" and self.expr(fn, v, env)[1] == STR:
                     absent = f"({self.expect(fn, x, env, STR)} ≠ [])"
                 return _conj(self.ok(fn, v, env), self.ok(fn, x, env), absent)
+            case ast.Call(
+                func=ast.Name(id=name), args=[ast.GeneratorExp() as gen], keywords=[]
+            ) if name not in env and self.resolve(fn, node, name) in (builtins.all, builtins.any):
+                return self.ok_until(fn, gen, env, keep_going=self.resolve(fn, node, name) is all)
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords):
                 # Every argument is evaluated, `implies`'s included.
                 callee = self.resolve(fn, node, name)
@@ -1556,6 +1560,35 @@ class _Translator:
             acc = _conj(self.ok(fn, c, inner), acc)
         each = None if acc is None else f"((List.all {source} (fun {var} => decide {acc})) = true)"
         return _conj(self.ok(fn, node.generators[0].iter, env), each)
+
+    def ok_until(
+        self, fn: _Function, node: ast.GeneratorExp, env: _Env, *, keep_going: bool
+    ) -> str | None:
+        """`all` (`keep_going`=True) or `any` of a generator: Python evaluates the
+        elements in order and stops at the first value that is not `keep_going`, so
+        an element (its `if`s, then its value) must raise nothing only if every
+        element before it let evaluation go on: a right fold over the elements.
+        It holds whenever every element raises nothing, which proofs find easier
+        to show, so that comes first, as an alternative."""
+        source, inner, var = self.generator(fn, node, env, filtered=False)
+        ifs = node.generators[0].ifs
+        oks = [self.ok(fn, c, inner) for c in ifs]
+        elt_ok = self.ok(fn, node.elt, inner)
+        source_ok = self.ok(fn, node.generators[0].iter, env)
+        if elt_ok is None and all(ok is None for ok in oks):
+            return source_ok
+        rest = self.fresh("rest")
+        go_on = f"({rest} = true)"
+        value = self.expect(fn, node.elt, inner, PROP)
+        stops = f"({value} → {go_on})" if keep_going else f"(¬{value} → {go_on})"
+        until, every = _conj(elt_ok, stops), elt_ok
+        for c, ok in reversed(list(zip(ifs, oks))):
+            cond = self.expect(fn, c, inner, PROP)
+            until = _conj(ok, f"(if {cond} then {until} else {go_on})")
+            every = _conj(ok, None if every is None else f"({cond} → {every})")
+        until = f"((List.foldr (fun {var} {rest} => decide {until}) true {source}) = true)"
+        every = f"((List.all {source} (fun {var} => decide {every})) = true)"
+        return _conj(source_ok, f"({every} ∨ {until})")
 
     def generator(
         self,

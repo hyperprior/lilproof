@@ -360,6 +360,10 @@ def facts() -> bool:
         and [c for c in "abc"] == ["a", "b", "c"]
         and "abc".endswith("bc")
         and ["a", "b"].index("b") == 1
+        # A generator stops at the first deciding element: the 0 is never divided by.
+        and not all(10 // d > 50 for d in [1, 0])
+        and any(10 // d > 5 for d in [1, 0])
+        and not all(10 // d > 50 for d in [3, 1, 0] if d != 3)
         and "a,,b".split(",") == ["a", "", "b"]  # noqa: SIM905 (facts exercise split)
         and "".split(",") == [""]  # noqa: SIM905
         and "ababa".split("ab") == ["", "", "a"]  # noqa: SIM905
