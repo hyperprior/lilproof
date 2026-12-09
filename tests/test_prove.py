@@ -481,14 +481,15 @@ def test_strs():
         prove(split_then_join)(fields)
 
 
-def triangle(n: int) -> int:
+def triangular(n: int) -> int:
     if n <= 0:
         return 0
-    return n + triangle(n - 1)
+    return n + triangular(n - 1)
 
 
+@theorem
 def triangle_formula(n: int) -> bool:
-    return n < 0 or 2 * triangle(n) == n * (n + 1)
+    return n < 0 or 2 * triangular(n) == n * (n + 1)
 
 
 def factorial(n: int) -> int:
@@ -497,6 +498,7 @@ def factorial(n: int) -> int:
     return n * factorial(n - 1)
 
 
+@theorem
 def factorial_positive(n: int) -> bool:
     return factorial(n) >= 1
 
@@ -507,6 +509,7 @@ def total(xs: list[int]) -> int:
     return xs[0] + total(xs[1:])
 
 
+@theorem
 def total_of_two(a: int, b: int) -> bool:
     return total([a, b]) == a + b
 
@@ -517,6 +520,7 @@ def per_step(n: int, d: int) -> int:
     return n // d + per_step(n - 1, d)
 
 
+@theorem
 def per_step_needs_a_divisor(n: int, d: int) -> bool:
     return per_step(n, d) >= 0 or d < 0
 
@@ -525,6 +529,7 @@ def forever(n: int) -> int:
     return forever(n)
 
 
+@theorem
 def forever_is_zero(n: int) -> bool:
     return forever(n) == 0
 
@@ -535,12 +540,13 @@ def gcd(a: int, b: int) -> int:
     return gcd(b, a % b)  # terminates, but `b` shrinks only in absolute value, past -1
 
 
+@theorem
 def gcd_of_zero(a: int) -> bool:
     return gcd(a, 0) == a
 
 
 def test_recursion():
-    prove(triangle_formula)(triangle)
+    prove(triangle_formula)(triangular)
     prove(factorial_positive)(factorial)
     prove(total_of_two)(total)
     with pytest.raises(ProofError, match=r"per_step_needs_a_divisor\(n=1, d=0\) raises Zero"):

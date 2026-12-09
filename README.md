@@ -59,6 +59,8 @@ A proof that uses `sorry`, `native_decide` or any axiom beyond Lean's standard t
 ## Install
 
 ```sh
+uv add lilproof
+# or
 pip install lilproof
 ```
 
