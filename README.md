@@ -106,8 +106,9 @@ of those, built from:
 | an `if` after which both branches may continue | the rest of the function as one local function, called from each branch |
 | `bool` parameters | `Bool` |
 | `int \| None` (or `Optional[int]`), `x is None`, `x is not None`, `x == None` | `Option Int` |
+| `@dataclass(frozen=True)` and `NamedTuple` classes that only declare fields; `Row(a, b=…)`, `row.a`, `==` | a `structure`, its constructor and fields, derived equality |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
-| calls to other such functions | `def`s returning `Int`, `Bool` or `List Int` |
+| calls to other such functions | `def`s taking and returning any of these types |
 | `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` | `List Int` operations |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
@@ -118,7 +119,8 @@ of those, built from:
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
 loosely: floats and `/`, `while` loops, recursion, module-level variables not declared `Final`,
-keyword arguments, truthiness of ints, and decorators between `@prove` and `def`.
+keyword arguments (except when building a record), truthiness of ints, and decorators between
+`@prove` and `def`.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.

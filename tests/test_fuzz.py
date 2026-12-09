@@ -5,6 +5,7 @@ from their translations. One Lean file checks them all."""
 import importlib.util
 import inspect
 import random
+import sys
 import textwrap
 
 from conftest import needs_lean
@@ -19,6 +20,7 @@ PARAMS = ("x", "y", "z")  # ints
 FLAG = "flag"  # a bool parameter
 ITEMS = "items"  # a list[int] parameter
 MAYBE = "maybe"  # an int | None parameter
+ROW = "row"  # a Row (frozen dataclass) parameter
 MAX_GROWTH = 20  # characters of Lean per character of Python (ok defs repeat values)
 
 
@@ -42,7 +44,7 @@ class Generator:
             return self.int_expr(names, depth - 1)
 
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
-        kinds += ["len", "sum", "index", "aggregate", "optional"]
+        kinds += ["len", "sum", "index", "aggregate", "optional", "field"]
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -83,6 +85,9 @@ class Generator:
                 if r.random() < 0.5:
                     return f"({MAYBE} + 0)"
                 return f"(({MAYBE} if {MAYBE} is not None else {sub()}) + 0)"
+            case "field":
+                row = self.row_expr(names, depth - 1)
+                return f"{row}.a" if r.random() < 0.6 else f"({row}.b + 0)"
         raise AssertionError
 
     def list_expr(self, names: list[str], depth: int) -> str:
@@ -142,7 +147,7 @@ class Generator:
         def sub() -> str:
             return self.bool_expr(names, depth - 1)
 
-        kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq", "none"]
+        kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq", "none", "row"]
         if self.bool_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -176,14 +181,46 @@ class Generator:
                         f"({MAYBE} {r.choice(['==', '!='])} {self.int_expr(names, depth - 1)})",
                     ]
                 )
+            case "row":
+                if r.random() < 0.4:
+                    return f"{self.row_expr(names, depth - 1)}.ok"
+                op = r.choice(["==", "!="])
+                return f"({self.row_expr(names, depth - 1)} {op} {self.row_expr(names, depth - 1)})"
         raise AssertionError
 
     def call_args(self, names: list[str], depth: int) -> str:
         ints = [self.int_expr(names, depth) for _ in PARAMS]
-        optional = self.rng.choice([MAYBE, "None", self.int_expr(names, depth)])
+        optional = self.optional(names, depth)
         return ", ".join(
-            [*ints, self.bool_expr(names, depth), self.list_expr(names, depth), optional]
+            [
+                *ints,
+                self.bool_expr(names, depth),
+                self.list_expr(names, depth),
+                optional,
+                self.row_expr(names, depth),
+            ]
         )
+
+    def optional(self, names: list[str], depth: int) -> str:
+        return self.rng.choice([MAYBE, "None", self.int_expr(names, depth)])
+
+    def row_expr(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if depth == 0 or r.random() < 0.4:
+            return ROW
+        fields = {
+            "a": self.int_expr(names, depth - 1),
+            "b": self.optional(names, depth - 1),
+            "ok": self.bool_expr(names, depth - 1),
+        }
+        match r.choice(["positional", "keywords", "ifexp"]):
+            case "positional":
+                return f"Row({', '.join(fields.values())})"
+            case "keywords":
+                order = r.sample(list(fields), len(fields))
+                return f"Row({', '.join(f'{k}={fields[k]}' for k in order)})"
+        sub = self.row_expr(names, depth - 1)
+        return f"({sub} if {fields['ok']} else {self.row_expr(names, depth - 1)})"
 
     def expr(self, returns: str, names: list[str], depth: int) -> str:
         if returns == "int":
@@ -258,6 +295,7 @@ class Generator:
                 f"{FLAG}: bool",
                 f"{ITEMS}: list[int]",
                 f"{MAYBE}: int | None",
+                f"{ROW}: Row",
             ]
         )
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
@@ -273,38 +311,49 @@ def _module(tmp_path, rng: random.Random):
         helpers = {"int": gen.int_helpers, "bool": gen.bool_helpers, "list[int]": gen.list_helpers}
         helpers[returns].append(name)
     source = (
-        "from typing import Final\n\nfrom lilproof import implies\n\n"
+        "from dataclasses import dataclass\nfrom typing import Final\n\n"
+        "from lilproof import implies\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
+        "@dataclass(frozen=True)\nclass Row:\n    a: int\n    b: int | None\n    ok: bool\n\n\n"
         + "\n\n\n".join(functions)
         + "\n"
     )
     path = tmp_path / "fuzzed.py"
     path.write_text(source)
+    return _load(path), [f"f{i}" for i in range(FUNCTIONS)], path
+
+
+def _load(path):
+    """Import `path` as module `fuzzed`, registered so `inspect` finds `Row`'s source."""
     spec = importlib.util.spec_from_file_location("fuzzed", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules["fuzzed"] = module
     spec.loader.exec_module(module)
-    return module, [f"f{i}" for i in range(FUNCTIONS)], path
+    return module
 
 
 def _value(v: object) -> str:
     return f"({v})" if isinstance(v, int) and v < 0 else str(v)
 
 
-def _lean_value(v: int | bool | list[int] | None) -> str:
+def _lean_value(v: object) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, list):
         return f"([{', '.join(map(_lean_value, v))}] : List Int)"
     if v is None:
         return "(none : Option Int)"
-    return f"({v} : Int)"
+    if isinstance(v, int):
+        return f"({v} : Int)"
+    b = _lean_value(v.b) if v.b is None else f"(some {_lean_value(v.b)})"
+    return f"(«Row».mk {_lean_value(v.a)} {b} {_lean_value(v.ok)})"
 
 
 def _lean_args(args: list[object]) -> list[str]:
-    """Lean arguments for (x, y, z, flag, items, maybe); `maybe`'s int is `some`."""
+    """Lean arguments for (x, y, z, flag, items, maybe, row); `maybe`'s int is `some`."""
     out = list(map(_lean_value, args))
-    if args[-1] is not None:
-        out[-1] = f"(some {out[-1]})"
+    if args[-2] is not None:
+        out[-2] = f"(some {out[-2]})"
     return out
 
 
@@ -329,6 +378,8 @@ def test_lean_computes_what_python_computes(tmp_path):
             args.append(rng.choice([True, False]))
             args.append([rng.randint(-5, 5) for _ in range(rng.choice([0, 1, 2, 3, 5]))])
             args.append(rng.choice([None, rng.randint(-3, 3)]))
+            b = rng.choice([None, rng.randint(-3, 3)])
+            args.append(module.Row(rng.randint(-3, 3), b, rng.random() < 0.5))
             try:
                 result = f(*args)
             except (ZeroDivisionError, IndexError, ValueError, TypeError):
@@ -339,14 +390,15 @@ def test_lean_computes_what_python_computes(tmp_path):
             if isinstance(result, bool):
                 facts.append(call if result else f"not {call}")
             else:
-                facts.append(f"{call} == {_value(result)}")
+                try:
+                    facts.append(f"{call} == {_value(result)}")
+                except ValueError:
+                    continue  # an int past Python's str() digit limit (from `**`)
         if facts:
             theorems[name] = f"def t_{name}() -> bool:\n    return " + " and ".join(facts)
     with path.open("a") as out:
         out.write("\n\n" + "\n\n\n".join(theorems.values()) + "\n")
-    spec = importlib.util.spec_from_file_location("fuzzed", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load(path)
 
     # Merge every program into one file; helpers shared between them appear once.
     seen: set[str] = set()

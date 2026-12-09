@@ -1,4 +1,5 @@
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, NamedTuple
 
 import pytest
 from conftest import needs_lean
@@ -134,6 +135,37 @@ def remainder(a: int, b: int) -> int:
     return a % b
 
 
+@dataclass(frozen=True)
+class Order:
+    quantity: int
+    unit_price: int
+    rush: bool
+    discount: int | None
+    tags: list[int]
+
+
+class Pt(NamedTuple):
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class Segment:
+    start: Pt
+    end: Pt
+
+
+def order_total(o: Order) -> int:
+    total = o.quantity * o.unit_price
+    if o.discount is not None:
+        total -= o.discount
+    return total + (500 if o.rush else 0) + len(o.tags)
+
+
+def reversed_segment(s: Segment) -> Segment:
+    return Segment(end=s.start, start=Pt(s.end.x, y=s.end.y))
+
+
 def fill_age(age: int | None) -> int:
     if age is None:
         return 0
@@ -221,6 +253,12 @@ def facts() -> bool:
         and first_positive([]) is None
         and first_positive([2]) != None
         and (None if fill_age(1) > 0 else 4) is None
+        and order_total(Order(2, 300, False, None, [])) == 600
+        and order_total(Order(1, 10, rush=True, discount=5, tags=[7])) == 506
+        and Order(1, 2, True, None, [3]) == Order(1, 2, True, None, [3])
+        and Order(1, 2, True, None, [3]) != Order(1, 2, True, 0, [3])
+        and reversed_segment(Segment(Pt(1, 2), Pt(3, 4))) == Segment(Pt(3, 4), Pt(1, 2))
+        and reversed_segment(Segment(Pt(1, 2), Pt(3, 4))).start.y == 4
     )
 
 
@@ -307,6 +345,21 @@ def test_optional_ints():
     with pytest.raises(ProofError, match="raises TypeError") as e:
         prove(next_age_is_bigger)(next_age)
     assert e.value.counterexample == {"age": None}
+
+
+def reversing_twice_is_identity(s: Segment) -> bool:
+    return reversed_segment(reversed_segment(s)) == s
+
+
+def total_is_non_negative(o: Order) -> bool:
+    return order_total(o) >= 0
+
+
+def test_records():
+    prove(reversing_twice_is_identity)(reversed_segment)
+    with pytest.raises(ProofError, match="returns False") as e:
+        prove(total_is_non_negative)(order_total)
+    assert order_total(e.value.counterexample["o"]) < 0
 
 
 LIMIT: Final = 10

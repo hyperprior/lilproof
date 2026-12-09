@@ -16,6 +16,7 @@ uv run python examples/clamp.py
 | [`division.py`](division.py) | `//` by a variable: a guarded theorem proves, an unguarded one raises `ZeroDivisionError` |
 | [`lists.py`](lists.py) | `list[int]`, comprehensions, `all`, `len`, `max`: clipping proved for every list; `max([])` raises `ValueError` |
 | [`nulls.py`](nulls.py) | `int \| None`: cleaning missing ages, proved; arithmetic on a value that may be None raises `TypeError` |
+| [`orders.py`](orders.py) | frozen dataclasses as rows: pricing an order never goes negative, coupons only lower it |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean

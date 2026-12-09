@@ -1,7 +1,8 @@
 """Python outside the translatable subset is rejected, never translated loosely."""
 
 import functools
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, NamedTuple
 
 import pytest
 
@@ -94,6 +95,71 @@ def wrapped(x: int) -> int:
     return x
 
 
+class Pair(NamedTuple):
+    a: int
+    b: int
+
+
+@dataclass
+class Mutable:
+    a: int
+
+
+@dataclass(frozen=True)
+class WithMethod:
+    a: int
+
+    def double(self) -> int:
+        return 2 * self.a
+
+
+@dataclass(frozen=True)
+class WithDefault:
+    a: int = 0
+
+
+@dataclass(frozen=True)
+class Base:
+    a: int
+
+
+@dataclass(frozen=True)
+class Child(Base):
+    b: int
+
+
+def mutable_record(x: int) -> int:
+    return Mutable(x).a
+
+
+def record_with_method(x: int) -> int:
+    return WithMethod(x).a
+
+
+def record_with_default(x: int) -> int:
+    return WithDefault(x).a
+
+
+def record_with_base(x: int) -> int:
+    return Child(x, x).b
+
+
+def unknown_field(x: int) -> int:
+    return Pair(x, x).c
+
+
+def int_attribute(x: int) -> int:
+    return x.real
+
+
+def ordered_records(x: int) -> int:
+    return 1 if Pair(x, 0) < Pair(x, 1) else 0
+
+
+def missing_field(x: int) -> int:
+    return Pair(x).a
+
+
 # The theorems call `TARGET`, which each test points at the function under test.
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
@@ -114,7 +180,15 @@ TARGET = None
         (maybe_unassigned, "may be unassigned"),
         (falls_off_the_end, "not every path returns"),
         (float_param, "must be annotated `int`"),
-        (keyword_call, "unsupported expression"),
+        (keyword_call, "keyword arguments"),
+        (mutable_record, "frozen dataclass"),
+        (record_with_method, "only declare fields"),
+        (record_with_default, "only declare fields"),
+        (record_with_base, "no base class"),
+        (unknown_field, "only a record's fields"),
+        (int_attribute, "only a record's fields"),
+        (ordered_records, "compare ints"),
+        (missing_field, "does not match Pair's fields"),
         (truthiness, "expected a bool"),
         (bool_arithmetic, "expected an int"),
         (negative_power, "non-negative integer literal"),

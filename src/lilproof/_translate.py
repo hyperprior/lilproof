@@ -11,12 +11,14 @@ import __future__
 import ast
 import builtins
 import contextlib
+import dataclasses
 import functools
 import inspect
 import itertools
 import linecache
 import textwrap
 import types
+import typing
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
@@ -30,6 +32,23 @@ _TYPES = {"int": INT, "bool": PROP}
 _PYTHON = {INT: "int", PROP: "bool", LIST: "list[int]", RANGE: "range", OPT: "int | None"}
 _LEAN_TYPES = {INT: "Int", PROP: "Bool", LIST: "List Int", RANGE: "List Int", OPT: "Option Int"}
 _NONE = "(none : Option Int)"
+
+
+class _Record(str):
+    """A frozen dataclass or NamedTuple, as a type: the name of its Lean
+    `structure`, which also carries its class and `(field, type)`s."""
+
+    cls: type
+    fields: tuple[tuple[str, str], ...]
+    origin: Origin
+
+
+def _lean_type(typ: str) -> str:
+    return _LEAN_TYPES.get(typ, typ)  # a record's type is its structure's name
+
+
+def _python(typ: str) -> str:
+    return _PYTHON.get(typ) or typ.cls.__name__
 
 
 def _as_value(code: str, typ: str) -> str:
@@ -209,19 +228,15 @@ def _parse(fn: object) -> _Function:
     if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
         raise Unsupported(f"{origin}: only plain positional parameters are supported")
     params = []
+    kinds = "`int`, `bool`, `list[int]`, `int | None` or a frozen dataclass or NamedTuple"
     for arg in [*a.posonlyargs, *a.args]:
-        typ = _type(arg.annotation)
+        typ = _type(arg.annotation, fn.__globals__)
         if typ is None:
-            raise Unsupported(
-                f"{origin}: parameter `{arg.arg}` must be annotated "
-                "`int`, `bool`, `list[int]` or `int | None`"
-            )
+            raise Unsupported(f"{origin}: parameter `{arg.arg}` must be annotated {kinds}")
         params.append((arg.arg, typ))
-    returns = _type(node.returns)
+    returns = _type(node.returns, fn.__globals__)
     if returns is None:
-        raise Unsupported(
-            f"{origin}: return type must be annotated `int`, `bool`, `list[int]` or `int | None`"
-        )
+        raise Unsupported(f"{origin}: return type must be annotated {kinds}")
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]  # docstring
@@ -284,10 +299,13 @@ def _same_code(a: types.CodeType | None, b: types.CodeType) -> bool:
     )
 
 
-def _type(annotation: ast.expr | None) -> str | None:
+def _type(annotation: ast.expr | None, scope: dict[str, object]) -> str | None:
+    """The type an annotation names; `scope` (module globals) holds records' classes."""
     match annotation:
-        case ast.Name(id=name):
-            return _TYPES.get(name)
+        case ast.Name(id=name) if name in _TYPES:
+            return _TYPES[name]
+        case ast.Name(id=name) if isinstance(scope.get(name), type):
+            return _runtime_type(scope[name])
         case ast.Subscript(value=ast.Name(id="list"), slice=ast.Name(id="int")):
             return LIST
         case (
@@ -300,6 +318,86 @@ def _type(annotation: ast.expr | None) -> str | None:
         ):
             return OPT
     return None
+
+
+def _runtime_type(t: object) -> str | None:
+    """The type a runtime annotation (a record's field type) stands for."""
+    if t is int or t is bool:
+        return INT if t is int else PROP
+    origin, args = typing.get_origin(t), typing.get_args(t)
+    if origin is list and args == (int,):
+        return LIST
+    if origin in (typing.Union, types.UnionType) and set(args) == {int, type(None)}:
+        return OPT
+    if isinstance(t, type) and (dataclasses.is_dataclass(t) or _is_named_tuple(t)):
+        return _record(t)
+    return None
+
+
+def _is_named_tuple(cls: type) -> bool:
+    return cls.__bases__ == (tuple,) and hasattr(cls, "_fields")
+
+
+_BUILDING: set[type] = set()  # records whose fields are being read, to reject recursion
+
+
+@functools.cache
+def _record(cls: type) -> _Record:
+    """`cls` as a record type, if Python's meaning of it is plain data: a
+    frozen dataclass or a NamedTuple, whose body only declares fields (no
+    defaults, methods or properties), with no base class but its own kind's."""
+    try:
+        lines, first = inspect.getsourcelines(cls)
+        file = inspect.getsourcefile(cls) or "<unknown>"
+    except (OSError, TypeError) as e:
+        raise Unsupported(f"{cls.__qualname__}: cannot read its source ({e})") from None
+    origin = Origin(file, first, cls.__qualname__)
+    params = getattr(cls, "__dataclass_params__", None)
+    if dataclasses.is_dataclass(cls):
+        if not (params.frozen and params.eq) or cls.__bases__ != (object,):
+            raise Unsupported(
+                f"{origin}: only a frozen dataclass, with the generated `==` and no base "
+                "class, can be used as a record"
+            )
+        names = [f.name for f in dataclasses.fields(cls)]
+    elif _is_named_tuple(cls):
+        names = list(cls._fields)
+    else:
+        raise Unsupported(f"{origin}: only frozen dataclasses and NamedTuples can be records")
+    node = ast.parse(textwrap.dedent("".join(lines))).body[0]
+    body = node.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]  # docstring
+    declared = [
+        s.target.id
+        for s in body
+        if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.value is None
+    ]
+    if len(declared) != len(body) or declared != names or hasattr(cls, "__post_init__"):
+        raise Unsupported(
+            f"{origin}: a record's body may only declare fields (`name: type`, "
+            "no defaults, methods or properties)"
+        )
+    if cls in _BUILDING:
+        raise Unsupported(f"{origin}: a record cannot contain itself")
+    _BUILDING.add(cls)
+    try:
+        hints = typing.get_type_hints(cls)
+    except Exception as e:  # noqa: BLE001 (any error evaluating the annotations)
+        raise Unsupported(f"{origin}: cannot evaluate its field types ({e})") from None
+    else:
+        fields = tuple((n, _runtime_type(hints[n])) for n in names)
+    finally:
+        _BUILDING.discard(cls)
+    for n, t in fields:
+        if t is None:
+            raise Unsupported(
+                f"{origin}: field `{n}` must be `int`, `bool`, `list[int]`, `int | None` "
+                "or another record"
+            )
+    rec = _Record(lean_name(cls.__name__))
+    rec.cls, rec.fields, rec.origin = cls, fields, origin
+    return rec
 
 
 _Env = dict[str, tuple[str, str]]  # Python name -> (Lean expression, type)
@@ -379,7 +477,28 @@ class _Translator:
             if other is not f.obj:
                 raise Unsupported(f"{f.origin}: two different functions are both named `{f.name}`")
             self.parsed[f.obj] = f
+            for _, t in [*f.params, ("", f.returns)]:
+                if isinstance(t, _Record):
+                    self.structure(t)
         return self.parsed[fn]
+
+    def structure(self, rec: _Record) -> None:
+        """Emit `rec` as a Lean `structure`, after the records in its fields.
+        Derived `DecidableEq` compares field by field, as a dataclass's or
+        NamedTuple's `==` does for two values of the same class; `grind ext`
+        lets `grind` prove two values equal by their fields."""
+        if rec.cls in self.defs:
+            return
+        for _, t in rec.fields:
+            if isinstance(t, _Record):
+                self.structure(t)
+        other = self.lean_names.setdefault(rec.cls.__name__, rec.cls)
+        if other is not rec.cls:
+            raise Unsupported(f"{rec.origin}: two different things are both named `{rec}`")
+        fields = "".join(f"\n  {lean_name(n)} : {_lean_type(t)}" for n, t in rec.fields)
+        self.defs[rec.cls] = Declaration(
+            rec.origin, f"@[ext, grind ext] structure {rec} where{fields}\nderiving DecidableEq\n"
+        )
 
     def fail(self, fn: _Function, node: ast.AST, message: str) -> Unsupported:
         return Unsupported(f"{_origin(fn.obj, node)}: `{ast.unparse(node)}`: {message}")
@@ -411,7 +530,7 @@ class _Translator:
             body = self.translate(fn, env, lambda p: f"(decide {p})")
         else:
             body = self.translate(fn, env)
-        typ = _LEAN_TYPES[fn.returns]
+        typ = _lean_type(fn.returns)
         binders = f" {_binders(fn.params)}" if fn.params else ""
         self.defs[fn.obj] = Declaration(
             fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
@@ -474,7 +593,7 @@ class _Translator:
             return f"let {var} := {code};", (var, INT)
         if typ == PROP:
             return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
-        return f"let {var} : {_LEAN_TYPES[typ]} := {code};", (var, typ)  # list, range, optional
+        return f"let {var} : {_lean_type(typ)} := {code};", (var, typ)  # list, optional, record...
 
     def block(
         self,
@@ -502,7 +621,7 @@ class _Translator:
                         raise self.fail(
                             fn,
                             s,
-                            f"returns {_PYTHON[typ]}, but {fn.name} returns {_PYTHON[fn.returns]}",
+                            f"returns {_python(typ)}, but {fn.name} returns {_python(fn.returns)}",
                         )
                     if self.ok_mode:
                         ok = self.ok(fn, value, env)
@@ -530,7 +649,7 @@ class _Translator:
                 case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
                     value is not None
                 ):
-                    typ = _type(ann)
+                    typ = _type(ann, fn.obj.__globals__)
                     if typ is None:
                         raise self.fail(fn, s, "annotate locals as `int` or `bool`")
                     guard = self.ok(fn, value, env) if self.ok_mode else None
@@ -587,7 +706,7 @@ class _Translator:
         if any(t == RANGE for _, t in carried):
             raise self.fail(fn, node, "a range cannot be reassigned in a loop")
         items = self.items(fn, iterable, env)
-        state_type = " × ".join(_LEAN_TYPES[t] for _, t in carried) or "Unit"
+        state_type = " × ".join(_lean_type(t) for _, t in carried) or "Unit"
         init = _tuple([_as_value(env[v][0], t) for v, t in carried])
 
         def unpack(state: str, inner: _Env) -> str:
@@ -595,7 +714,7 @@ class _Translator:
             lets = []
             for i, (v, t) in enumerate(carried):
                 var = self.fresh(v)
-                lets.append(f"let {var} : {_LEAN_TYPES[t]} := {_project(state, i, len(carried))};")
+                lets.append(f"let {var} : {_lean_type(t)} := {_project(state, i, len(carried))};")
                 inner[v] = _from_value(var, t)
             return " ".join(lets)
 
@@ -740,7 +859,7 @@ class _Translator:
         binders = []
         for name, typ in params:
             var = self.fresh(name)
-            binders.append(f"({var} : {_LEAN_TYPES[typ]})")
+            binders.append(f"({var} : {_lean_type(typ)})")
             rest_env[name] = _from_value(var, typ)
         body = self.block(fn, rest, rest_env, wrap, end)
         k_def = (
@@ -783,8 +902,8 @@ class _Translator:
         if actual == INT and typ == OPT:
             return f"(some {code})"
         if actual != typ:
-            want = {INT: "an int", PROP: "a bool"}.get(typ, f"a {_PYTHON[typ]}")
-            raise self.fail(fn, node, f"expected {want}, not a {_PYTHON[actual]}")
+            want = {INT: "an int", PROP: "a bool"}.get(typ, f"a {_python(typ)}")
+            raise self.fail(fn, node, f"expected {want}, not a {_python(actual)}")
         return code
 
     def as_int(self, fn: _Function, node: ast.expr, env: _Env) -> str:
@@ -795,7 +914,7 @@ class _Translator:
         if actual == OPT:
             return f"(Option.getD {code} 0)"
         if actual != INT:
-            raise self.fail(fn, node, f"expected an int, not a {_PYTHON[actual]}")
+            raise self.fail(fn, node, f"expected an int, not a {_python(actual)}")
         return code
 
     def int_ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
@@ -850,6 +969,8 @@ class _Translator:
                 return _conj(
                     self.ok(fn, v, env), self.int_ok(fn, i, env), f"(-{n} ≤ {idx} ∧ {idx} < {n})"
                 )
+            case ast.Attribute(value=v):
+                return self.ok(fn, v, env)  # a record's field: reading it never raises
             case ast.List(elts=elts):
                 return _conj(*(self.ok(fn, e, env) for e in elts))
             case ast.ListComp() | ast.GeneratorExp():
@@ -861,13 +982,14 @@ class _Translator:
                     cond = self.expect(fn, test, env, PROP)
                     branch = f"(if {cond} then {yes or 'True'} else {no or 'True'})"
                 return _conj(self.ok(fn, test, env), branch)
-            case ast.Call(func=ast.Name(id=name), args=args):
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords):
                 # Every argument is evaluated, `implies`'s included.
                 callee = self.resolve(fn, node, name)
                 ints = callee in (builtins.abs, builtins.range) or (
                     callee in (builtins.min, builtins.max) and len(args) > 1
                 )
                 parts = [(self.int_ok if ints else self.ok)(fn, a, env) for a in args]
+                parts += [self.ok(fn, k.value, env) for k in keywords]
                 if callee in (builtins.min, builtins.max) and len(args) == 1:
                     parts.append(f"({self.items(fn, args[0], env)} ≠ [])")  # else ValueError
                 if isinstance(callee, types.FunctionType) and callee is not implies:
@@ -939,7 +1061,11 @@ class _Translator:
             return f"{lhs} {'=' if isinstance(op, ast.Is) else '≠'} {rhs}"
         if isinstance(op, (ast.In, ast.NotIn)) and ta == INT and tb in (LIST, RANGE):
             return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
-        if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb == LIST:
+        if (
+            isinstance(op, (ast.Eq, ast.NotEq))
+            and ta == tb
+            and (ta == LIST or isinstance(ta, _Record))
+        ):
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
         if isinstance(op, (ast.Eq, ast.NotEq)) and OPT in (ta, tb) and {ta, tb} <= {INT, OPT}:
             # None equals only None, and `==` never raises.
@@ -987,7 +1113,7 @@ class _Translator:
                 if typ == OPT:
                     lhs = f"(Option.getD {lhs} 0)"  # None raises TypeError; see `ok`
                 elif typ != INT:
-                    raise self.fail(fn, l, f"expected an int, not a {_PYTHON[typ]}")
+                    raise self.fail(fn, l, f"expected an int, not a {_python(typ)}")
                 rhs = self.as_int(fn, r, env)
                 return f"({lhs} {_ARITH[type(op)]} {rhs})", INT
             case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)) if (
@@ -1059,18 +1185,34 @@ class _Translator:
                 elif other != typ:
                     no = self.expect(fn, orelse, env, typ)  # reports the mismatch
                 return f"(if {cond} then {yes} else {no})", typ
-            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if not any(
+            case ast.Attribute(value=v, attr=attr):
+                code, typ = self.expr(fn, v, env)
+                fields = dict(typ.fields) if isinstance(typ, _Record) else {}
+                if attr not in fields:
+                    raise self.fail(fn, node, "only a record's fields can be read")
+                return _from_value(f"({typ}.{lean_name(attr)} {code})", fields[attr])
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords) if not any(
                 isinstance(a, ast.Starred) for a in args
-            ):
-                return self.call(fn, node, name, args, env)
+            ) and all(k.arg is not None for k in keywords):
+                return self.call(fn, node, name, args, keywords, env)
         raise self.fail(fn, node, "unsupported expression")
 
     def call(
-        self, fn: _Function, node: ast.Call, name: str, args: list[ast.expr], env: _Env
+        self,
+        fn: _Function,
+        node: ast.Call,
+        name: str,
+        args: list[ast.expr],
+        keywords: list[ast.keyword],
+        env: _Env,
     ) -> tuple[str, str]:
         if name in env:
             raise self.fail(fn, node, "cannot call a local variable")
         callee = self.resolve(fn, node, name)
+        if isinstance(callee, type) and isinstance(rec := _runtime_type(callee), _Record):
+            return self.construct(fn, node, rec, args, keywords, env)
+        if keywords:
+            raise self.fail(fn, node, "keyword arguments are only supported when building a record")
         if callee is implies:
             if len(args) != 2:
                 raise self.fail(fn, node, "implies takes two arguments")
@@ -1129,6 +1271,25 @@ class _Translator:
         call = " ".join([lean_name(f.name), *codes])
         call = f"({call})" if codes else call
         return _from_value(call, f.returns)
+
+    def construct(
+        self,
+        fn: _Function,
+        node: ast.Call,
+        rec: _Record,
+        args: list[ast.expr],
+        keywords: list[ast.keyword],
+        env: _Env,
+    ) -> tuple[str, str]:
+        """`Rec(...)`: arguments matched to fields as Python's `__init__` or
+        `__new__` would (records have no defaults, so each field gets one)."""
+        self.structure(rec)
+        try:
+            bound = inspect.signature(rec.cls).bind(*args, **{k.arg: k.value for k in keywords})
+        except TypeError as e:
+            raise self.fail(fn, node, f"does not match {rec.cls.__name__}'s fields: {e}") from None
+        codes = [_as_value(self.expect(fn, bound.arguments[n], env, t), t) for n, t in rec.fields]
+        return (f"({rec}.mk {' '.join(codes)})" if codes else f"{rec}.mk"), rec
 
     def constant(self, fn: _Function, node: ast.AST, name: str) -> tuple[str, str]:
         """A module-level `NAME: Final = <int or bool literal>`, as its value.
@@ -1229,7 +1390,7 @@ def _param_env(params: tuple[tuple[str, str], ...]) -> _Env:
 
 
 def _binders(params: tuple[tuple[str, str], ...]) -> str:
-    return " ".join(f"({lean_name(p)} : {_LEAN_TYPES[t]})" for p, t in params)
+    return " ".join(f"({lean_name(p)} : {_lean_type(t)})" for p, t in params)
 
 
 def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str | None) -> Program:
