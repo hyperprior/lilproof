@@ -50,9 +50,20 @@ lilproof: 0 proved, 1 failed
 
 When there is no counterexample, the error has Lean's messages, each pointing at the Python
 function it is about, and the generated Lean. The default proof is `grind` told to unfold
-every translated function, with lemmas about the signs of products and squares (so
-`x * x >= 0` needs no help); for a theorem about lists it also tries induction on each list.
-`tactic=` replaces it
+every translated function, with lemmas about signs and monotonicity of products, `min`,
+`max`, `sum` and `len` (so `x * x >= 0` and `min(xs) <= mean(xs) <= max(xs)` need no help).
+For a theorem about lists it also tries induction on each list, about a recursive function
+induction following its recursion, and about `range(n)` induction on the int `n`.
+
+When a theorem follows from a more general one, prove that one too and pass it with
+`using=`: it is proved first and available to the proof. Induction often needs the general
+statement (`sum(one_hot(k, n))` is 1 or 0 depending on `k`) though the claim is narrower:
+
+```python
+@prove(one_hot_sums_to_one, using=[one_hot_sum_counts_k_in_range])
+```
+
+`tactic=` replaces the default proof
 ([`custom_tactic.py`](https://github.com/hyperprior/lilproof/blob/main/examples/custom_tactic.py)
 gives `grind` a hint):
 

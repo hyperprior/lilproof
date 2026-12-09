@@ -32,9 +32,23 @@ def one_hot_is_zero_elsewhere(k: int, n: int) -> bool:
     return all(one_hot(k, n)[i] == 0 for i in range(n) if i != k)
 
 
+@theorem
+def one_hot_sum_counts_k_in_range(k: int, n: int) -> bool:
+    """The general fact: induction on `n` needs it, as `n` passes `k`."""
+    return sum(one_hot(k, n)) == (1 if 0 <= k < n else 0)
+
+
+@theorem
+def one_hot_sums_to_one(k: int, n: int) -> bool:
+    if not 0 <= k < n:
+        return True
+    return sum(one_hot(k, n)) == 1
+
+
 @prove(one_hot_has_length_n)
 @prove(one_hot_marks_k)
 @prove(one_hot_is_zero_elsewhere)
+@prove(one_hot_sums_to_one, using=[one_hot_sum_counts_k_in_range])
 def one_hot(k: int, n: int) -> list[int]:
     return [1 if i == k else 0 for i in range(n)]
 

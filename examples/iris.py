@@ -211,13 +211,46 @@ def members(flowers: list[Flower], s: str) -> list[Point]:
     return [features(f) for f in flowers if f.species == s]
 
 
+@theorem
+def an_average_is_between_the_extremes(values: list[Fraction]) -> bool:
+    if len(values) == 0:
+        return True
+    return min(values) <= average(values) <= max(values)
+
+
+@prove(an_average_is_between_the_extremes)
+def average(values: list[Fraction]) -> Fraction:
+    return sum(values, Fraction(0)) / len(values)  # ZeroDivisionError for no values
+
+
+@theorem
+def a_centroid_is_within_its_points(points: list[Point]) -> bool:
+    """Each coordinate of a mean lies between the smallest and largest of its points'."""
+    if len(points) == 0:
+        return True
+    c = mean(points)
+    return (
+        min(p.sepal_length for p in points) <= c.sepal_length <= max(p.sepal_length for p in points)
+        and min(p.sepal_width for p in points)
+        <= c.sepal_width
+        <= max(p.sepal_width for p in points)
+        and min(p.petal_length for p in points)
+        <= c.petal_length
+        <= max(p.petal_length for p in points)
+        and min(p.petal_width for p in points)
+        <= c.petal_width
+        <= max(p.petal_width for p in points)
+    )
+
+
+@prove(a_centroid_is_within_its_points, using=[an_average_is_between_the_extremes])
 def mean(points: list[Point]) -> Point:
-    n = len(points)  # ZeroDivisionError for no points: `fit` skips empty species
+    """The centroid: each coordinate averaged (`fit` never passes no points)."""
     return Point(
-        sum((p.sepal_length for p in points), Fraction(0)) / n,
-        sum((p.sepal_width for p in points), Fraction(0)) / n,
-        sum((p.petal_length for p in points), Fraction(0)) / n,
-        sum((p.petal_width for p in points), Fraction(0)) / n,
+        average([p.sepal_length for p in points]),
+        average([p.sepal_width for p in points]),
+        average([p.petal_length for p in points]),
+        average([p.petal_width for p in points]),
     )
 
 
@@ -229,6 +262,7 @@ def fits_at_most_one_centroid_per_known_species(flowers: list[Flower]) -> bool:
 
 @prove(fits_at_most_one_centroid_per_known_species)
 def fit(flowers: list[Flower]) -> list[Centroid]:
+    """A centroid for each known species with any flowers."""
     return [
         Centroid(s, mean(members(flowers, s))) for s in species() if len(members(flowers, s)) > 0
     ]
@@ -243,7 +277,14 @@ def the_split_holds_only_flower_indices(n: int) -> bool:
     return all(0 <= i < n for i in train + test)
 
 
+@theorem
+def every_flower_is_on_exactly_one_side(n: int) -> bool:
+    train, test = split(n)
+    return all((i in train) != (i in test) for i in range(n))
+
+
 @prove(the_split_holds_only_flower_indices)
+@prove(every_flower_is_on_exactly_one_side)
 def split(n: int) -> tuple[list[int], list[int]]:
     """Indices of the training and the test flowers among `n`."""
     return [i for i in range(n) if i % 3 != 0], [i for i in range(n) if i % 3 == 0]
