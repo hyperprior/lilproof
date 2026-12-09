@@ -3,6 +3,7 @@
 import importlib.util
 import re
 import sys
+from pathlib import Path
 
 from conftest import needs_lean
 
@@ -20,6 +21,9 @@ def test_guide_example_proves(capsys, tmp_path, monkeypatch):
     example = re.search(r"```python\n(.*?)```", guide(capsys), re.DOTALL)[1]
     path = tmp_path / "guide_example.py"
     path.write_text(example)
+    # Lean runs beside the module; elan finds the release in a `lean-toolchain` there.
+    toolchain = Path(__file__).parent.parent / "lean-toolchain"
+    (tmp_path / "lean-toolchain").write_text(toolchain.read_text())
     monkeypatch.setenv("LILPROOF_DIR", str(tmp_path / ".lilproof"))
     spec = importlib.util.spec_from_file_location("guide_example", path)
     module = importlib.util.module_from_spec(spec)
