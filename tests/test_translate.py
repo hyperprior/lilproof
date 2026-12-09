@@ -1,12 +1,14 @@
 """Python outside the translatable subset is rejected, never translated loosely."""
 
 import functools
+from typing import Final
 
 import pytest
 
 from lilproof import Unsupported, to_lean
 
 LIMIT = 10
+SCALE: Final = 3
 
 
 def true_div(x: int) -> int:
@@ -103,7 +105,7 @@ TARGET = None
         (negative_divisor, "positive integer literal"),
         (loop, "loops"),
         (recursive, "recursion"),
-        (uses_global, "only parameters and local variables"),
+        (uses_global, "`Final` module constants"),
         (maybe_unassigned, "may be unassigned"),
         (falls_off_the_end, "not every path returns"),
         (float_param, "must be annotated `int`"),
@@ -136,3 +138,15 @@ def test_rejects_source_edited_after_import(tmp_path, monkeypatch):
     path.write_text(path.read_text().replace("x + 1", "x + 10"))
     with pytest.raises(Unsupported, match="source file has changed"):
         to_lean(edited.f, edited.theorem)
+
+
+def scaled(x: int) -> int:
+    return x * SCALE
+
+
+def test_final_constant_is_its_value_and_must_not_change(monkeypatch):
+    monkeypatch.setitem(globals(), "TARGET", scaled)
+    assert "(«x» * (3 : Int))" in to_lean(scaled, one_arg)
+    monkeypatch.setitem(globals(), "SCALE", 4)
+    with pytest.raises(Unsupported, match="reassigned"):
+        to_lean(scaled, one_arg)

@@ -10,8 +10,10 @@ import __future__
 
 import ast
 import builtins
+import functools
 import inspect
 import itertools
+import linecache
 import textwrap
 import types
 from collections.abc import Callable, Iterator
@@ -63,7 +65,7 @@ class Origin:
 class _Function:
     obj: types.FunctionType
     name: str
-    params: tuple[str, ...]
+    params: tuple[tuple[str, str], ...]  # (name, INT or PROP)
     returns: str
     body: list[ast.stmt]
     assigned: frozenset[str]
@@ -83,11 +85,11 @@ class Program:
     theorem: str
     origin: Origin
     declarations: list[Declaration] = field(default_factory=list)
+    params: tuple[tuple[str, str], ...] = ()  # the theorem's (name, INT or PROP)
 
     @property
     def source(self) -> str:
-        # Locals the Python assigns but never reads would each draw a warning.
-        parts = [f"set_option linter.unusedVariables false\nnamespace {NAMESPACE}\n"]
+        parts = [_HEADER]
         parts += [d.text for d in self.declarations]
         parts.append(f"end {NAMESPACE}\n")
         parts.append(f"#print axioms {NAMESPACE}.{lean_name(self.theorem)}\n")
@@ -95,13 +97,36 @@ class Program:
 
     def origin_of_line(self, line: int) -> Origin:
         """The Python origin of a 1-based line of `source`."""
-        start = 4  # after `set_option`, `namespace` and a blank line
+        start = _HEADER.count("\n") + 2  # the first line after the header's blank line
         for d in self.declarations:
             size = d.text.count("\n") + 1  # the declaration and the blank line after it
             if line < start + size:
                 return d.origin
             start += size
         return self.origin
+
+
+# Locals the Python assigns but never reads would each draw a warning. The
+# lemmas give `grind` the sign facts about products it cannot derive itself
+# (its arithmetic is linear); `grind_pattern` makes it apply them to every
+# matching product. Their names contain `'`, so no Python name can clash.
+_HEADER = f"""\
+set_option linter.unusedVariables false
+namespace {NAMESPACE}
+
+theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
+  rcases Int.le_total 0 a with h | h
+  · exact Int.mul_nonneg h h
+  · exact Int.mul_nonneg_of_nonpos_of_nonpos h h
+grind_pattern «lilproof'mul_self_nonneg» => a * a
+theorem «lilproof'mul_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a * b := Int.mul_nonneg
+grind_pattern «lilproof'mul_nonneg» => a * b
+theorem «lilproof'mul_nonpos» (a b : Int) : 0 ≤ a → b ≤ 0 → a * b ≤ 0 :=
+  Int.mul_nonpos_of_nonneg_of_nonpos
+grind_pattern «lilproof'mul_nonpos» => a * b
+theorem «lilproof'pow_two» (a : Int) : a ^ 2 = a * a := by simp [Int.pow_succ, Int.pow_zero]
+grind_pattern «lilproof'pow_two» => a ^ 2
+"""
 
 
 def _origin(fn: types.FunctionType, node: ast.AST | None = None) -> Origin:
@@ -136,9 +161,10 @@ def _parse(fn: object) -> _Function:
         raise Unsupported(f"{origin}: only plain positional parameters are supported")
     params = []
     for arg in [*a.posonlyargs, *a.args]:
-        if _type(arg.annotation) != INT:
-            raise Unsupported(f"{origin}: parameter `{arg.arg}` must be annotated `int`")
-        params.append(arg.arg)
+        typ = _type(arg.annotation)
+        if typ is None:
+            raise Unsupported(f"{origin}: parameter `{arg.arg}` must be annotated `int` or `bool`")
+        params.append((arg.arg, typ))
     returns = _type(node.returns)
     if returns is None:
         raise Unsupported(f"{origin}: return type must be annotated `int` or `bool`")
@@ -265,13 +291,12 @@ class _Translator:
         so a call to it can stand in an `if` condition."""
         if fn.obj in self.defs:
             return
-        params = [lean_name(p) for p in fn.params]
-        env = {p: (lean_name(p), INT) for p in fn.params}
+        env = _param_env(fn.params)
         if fn.returns == INT:
             body, typ = self.translate(fn, env), "Int"
         else:
             body, typ = self.translate(fn, env, lambda p: f"(decide {p})"), "Bool"
-        binders = f" ({' '.join(params)} : Int)" if params else ""
+        binders = f" {_binders(fn.params)}" if fn.params else ""
         self.defs[fn.obj] = Declaration(
             fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
         )
@@ -317,8 +342,12 @@ class _Translator:
                     cond = self.expect(fn, test, env, PROP)
                     if not _returns(body) and not _returns(orelse):
                         return self.merge(fn, s, cond, env, rest, wrap, end)
-                    # A branch that returns never reaches `rest`; one that may
-                    # not continues with it.
+                    if rest:
+                        exits = (self.exits(fn, body, env), self.exits(fn, orelse, env))
+                        if all(exits):
+                            return self.join(fn, s, cond, env, exits, rest, wrap, end)
+                    # A branch that returns never reaches `rest`; at most one
+                    # branch continues with it.
                     yes = self.block(fn, body + rest, env, wrap, end)
                     no = self.block(fn, orelse + rest, env, wrap, end)
                     return f"(if {cond} then {yes} else {no})"
@@ -395,6 +424,65 @@ class _Translator:
             decls.append(decl)
         return f"({' '.join(decls)} {self.block(fn, rest, env, wrap, end)})"
 
+    def exits(self, fn: _Function, stmts: list[ast.stmt], env: _Env) -> list[_Env]:
+        """The environments on each path through `stmts` that falls off the end."""
+        found: list[_Env] = []
+
+        def end(after: _Env) -> str:
+            found.append(after)
+            return "_"
+
+        self.block(fn, stmts, env, str, end)
+        return found
+
+    def join(
+        self,
+        fn: _Function,
+        node: ast.If,
+        cond: str,
+        env: _Env,
+        exits: tuple[list[_Env], list[_Env]],
+        rest: list[ast.stmt],
+        wrap: Callable[[str], str],
+        end: Callable[[_Env], str] | None,
+    ) -> str:
+        """An `if` both of whose branches may continue: `rest` becomes one
+        local function of the locals the branches change, called at each exit."""
+        changed = sorted(
+            {
+                n.id
+                for st in node.body + node.orelse
+                for n in ast.walk(st)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            }
+        )
+        every_exit = [*exits[0], *exits[1]]
+        params: list[tuple[str, str]] = []
+        rest_env = dict(env)
+        for name in changed:
+            rest_env.pop(name, None)  # differs per path; unbound unless a parameter
+            types_seen = {e[name][1] for e in every_exit if name in e}
+            if all(name in e for e in every_exit) and len(types_seen) == 1:
+                params.append((name, types_seen.pop()))
+        k = self.fresh("k")
+        binders = []
+        for name, typ in params:
+            var = self.fresh(name)
+            binders.append(f"({var} : {'Int' if typ == INT else 'Bool'})")
+            rest_env[name] = (var, INT) if typ == INT else (f"({var} = true)", PROP)
+        body = self.block(fn, rest, rest_env, wrap, end)
+        k_def = (
+            f"let {k} := fun {' '.join(binders)} => {body};" if params else f"let {k} := {body};"
+        )
+
+        def call_k(after: _Env) -> str:
+            args = [after[n][0] if t == INT else f"(decide {after[n][0]})" for n, t in params]
+            return f"({k} {' '.join(args)})" if args else k
+
+        yes = self.block(fn, node.body, env, wrap, call_k)
+        no = self.block(fn, node.orelse, env, wrap, call_k)
+        return f"({k_def} (if {cond} then {yes} else {no}))"
+
     def value_after(
         self, fn: _Function, stmts: list[ast.stmt], env: _Env, name: str
     ) -> tuple[str, set[str]] | None:
@@ -435,7 +523,7 @@ class _Translator:
                     return env[name]
                 if name in fn.assigned:
                     raise self.fail(fn, node, "may be unassigned here")
-                raise self.fail(fn, node, "only parameters and local variables can be used")
+                return self.constant(fn, node, name)
             case ast.UnaryOp(op=ast.USub(), operand=a):
                 return f"(-{self.expect(fn, a, env, INT)})", INT
             case ast.UnaryOp(op=ast.UAdd(), operand=a):
@@ -516,12 +604,35 @@ class _Translator:
         f = self.function(callee)
         if len(args) != len(f.params):
             raise self.fail(fn, node, f"{f.name} takes {len(f.params)} arguments")
-        codes = [self.expect(fn, a, env, INT) for a in args]
+        codes = []
+        for a, (_, typ) in zip(args, f.params):
+            code = self.expect(fn, a, env, typ)
+            codes.append(code if typ == INT else f"(decide {code})")
         self.called_target |= callee is self.target
         self.define(f)
         call = " ".join([lean_name(f.name), *codes])
         call = f"({call})" if codes else call
         return (call, INT) if f.returns == INT else (f"({call} = true)", PROP)
+
+    def constant(self, fn: _Function, node: ast.AST, name: str) -> tuple[str, str]:
+        """A module-level `NAME: Final = <int or bool literal>`, as its value.
+
+        Python reads globals when the function runs; `Final` is the promise
+        that the value seen now is the value then."""
+        g = fn.obj.__globals__
+        literal = _final_constants(fn.obj.__code__.co_filename).get(name, _MISSING)
+        if name in fn.obj.__code__.co_freevars or literal is _MISSING:
+            raise self.fail(
+                fn,
+                node,
+                "only parameters, local variables and `Final` module constants can be used",
+            )
+        value = g.get(name, _MISSING)
+        if type(value) is not type(literal) or value != literal:
+            raise self.fail(fn, node, f"`{name}` is `Final`, but has been reassigned")
+        if isinstance(value, bool):
+            return ("True" if value else "False"), PROP
+        return f"({value} : Int)", INT
 
     def resolve(self, fn: _Function, node: ast.AST, name: str) -> object:
         """What `name` refers to in `fn`, as Python would look it up when called."""
@@ -546,28 +657,91 @@ class _Translator:
         raise self.fail(fn, node, f"`{name}` is not defined (define helpers before use)")
 
 
+_MISSING = object()
+
+
+def _final_constants(filename: str) -> dict[str, int]:
+    """Module-level `NAME: Final = <int or bool literal>` in a source file."""
+    return _parse_finals("".join(linecache.getlines(filename)))
+
+
+@functools.lru_cache(maxsize=64)
+def _parse_finals(source: str) -> dict[str, int]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    finals: dict[str, int] = {}
+    for s in tree.body:
+        match s:
+            case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
+                value is not None and _is_final(ann)
+            ):
+                try:
+                    literal = ast.literal_eval(value)
+                except ValueError:
+                    continue
+                if isinstance(literal, int):
+                    finals[name] = literal
+    # A name that is also assigned elsewhere at module level, or declared
+    # `global` in a function, is not constant whatever its annotation says.
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Global):
+            for name in n.names:
+                finals.pop(name, None)
+    for s in tree.body:
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.AnnAssign)):
+            continue
+        for n in ast.walk(s):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                finals.pop(n.id, None)
+    return finals
+
+
+def _is_final(annotation: ast.expr) -> bool:
+    if isinstance(annotation, ast.Subscript):  # Final[int]
+        annotation = annotation.value
+    match annotation:
+        case ast.Name(id="Final") | ast.Attribute(attr="Final"):
+            return True
+    return False
+
+
+def _param_env(params: tuple[tuple[str, str], ...]) -> _Env:
+    """What each parameter's Python name refers to in Lean; `bool`s are Lean `Bool`s."""
+    return {
+        p: (lean_name(p), INT) if t == INT else (f"({lean_name(p)} = true)", PROP)
+        for p, t in params
+    }
+
+
+def _binders(params: tuple[tuple[str, str], ...]) -> str:
+    return " ".join(f"({lean_name(p)} : {'Int' if t == INT else 'Bool'})" for p, t in params)
+
+
 def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str | None) -> Program:
-    """Build the Lean program stating that `theorem` holds for all int arguments."""
+    """Build the Lean program stating that `theorem` holds for all arguments."""
     tr = _Translator(func)
     thm = tr.function(theorem)
     if thm.returns != PROP:
         raise Unsupported(f"{thm.origin}: a theorem must return `bool`")
-    statement = tr.translate(thm, {p: (lean_name(p), INT) for p in thm.params})
+    statement = tr.translate(thm, _param_env(thm.params))
     if not tr.called_target:
         raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
 
     defs = [lean_name(f.__name__) for f in tr.defs]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
-    params = " ".join(lean_name(p) for p in thm.params)
     head = f"theorem {lean_name(thm.name)} :"
-    head += f" ∀ ({params} : Int), {statement} := by\n" if params else f" {statement} := by\n"
-    if params:
-        head += f"  intro {params}\n"
+    if thm.params:
+        head += f" ∀ {_binders(thm.params)}, {statement} := by\n"
+        head += f"  intro {' '.join(lean_name(p) for p, _ in thm.params)}\n"
+    else:
+        head += f" {statement} := by\n"
     # Cleaned like a docstring, so a triple-quoted tactic can start on the
     # line of its opening quotes and be indented with the code around it.
     proof = textwrap.indent(inspect.cleandoc(tactic), "  ")
 
-    program = Program(thm.name, thm.origin, list(tr.defs.values()))
+    program = Program(thm.name, thm.origin, list(tr.defs.values()), thm.params)
     program.declarations.append(Declaration(thm.origin, f"{head}{proof}\n"))
     return program

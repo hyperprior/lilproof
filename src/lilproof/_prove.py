@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import itertools
+import math
 import os
 import random
 import re
+import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import Program, translate
+from ._translate import INT, Program, translate
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -53,7 +56,8 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
     A proof is recorded in a `.lilproof/` directory beside the module, and
     reused while the generated Lean is unchanged, so only whoever changes a
     proof needs Lean. With `LILPROOF=check` (for CI) every proof is rerun in
-    Lean and must also be recorded.
+    Lean and must also be recorded. With `LILPROOF=prune`, records no proof
+    used are deleted when the interpreter exits.
     """
 
     def decorator(func: F) -> F:
@@ -65,28 +69,58 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
 
 
 def _check(program: Program, func: types.FunctionType, theorem: types.FunctionType) -> None:
+    mode = os.environ.get("LILPROOF")
+    if mode not in ("check", "prune"):
+        _prove_or_reuse(program, func, theorem, check=False)
+        return
+    try:
+        record = _prove_or_reuse(program, func, theorem, check=mode == "check")
+    except BaseException:
+        _usage.failed = True
+        raise
+    _usage.used.add(record.resolve())
+    _usage.modules.add((record.parent.resolve(), Path(func.__code__.co_filename).stem))
+
+
+def _prove_or_reuse(
+    program: Program, func: types.FunctionType, theorem: types.FunctionType, *, check: bool
+) -> Path:
+    """Reuse the record, or run Lean (always when `check`); returns the record's path."""
     source = program.source
     record = _record_path(func, theorem, source)
-    recorded = record.is_file() and record.read_text(encoding="utf-8") == source
-    check_mode = os.environ.get("LILPROOF") == "check"
-    if recorded and not check_mode:
-        return
+    stored = _read_record(record)
+    recorded = stored is not None and stored[1] == source
+    if recorded and not check:
+        return record
 
+    module_dir = Path(func.__code__.co_filename).parent
     try:
-        result = _lean.run(source)
+        result = _lean.run(source, module_dir if module_dir.is_dir() else None)
     except _lean.LeanNotFound as e:
         raise _lean.LeanNotFound(f"{program.origin}: no recorded proof, and {e}") from None
     if not result.ok:
-        raise _failure(program, result, func, theorem)
-    if check_mode:
+        error = _failure(program, result, func, theorem)
+        note = _version_note(record, source, result.version)
+        if note is not None:
+            lines = str(error).split("\n")
+            lines.insert(1, f"{program.origin}: {note}")
+            error = ProofError(
+                "\n".join(lines),
+                program=program,
+                lean_output=error.lean_output,
+                counterexample=error.counterexample,
+            )
+        raise error
+    if check:
         if not recorded:
             raise ProofError(
                 f"{program.origin}: proved, but the proof is not recorded in {record.parent}; "
                 "run without LILPROOF=check and commit the record",
                 program=program,
             )
-        return
-    _write_record(record, source)
+        return record
+    _write_record(record, source, result.version)
+    return record
 
 
 def _record_path(func: types.FunctionType, theorem: types.FunctionType, source: str) -> Path:
@@ -101,16 +135,102 @@ def _record_stem(module: Path, func: types.FunctionType, theorem: types.Function
     return re.sub(r"[^\w.-]", "_", name)
 
 
-def _write_record(record: Path, source: str) -> None:
+# A record is this header, then exactly the generated source its name hashes.
+# Records written before the header existed are the bare source.
+_HEADER = "-- lilproof: checked with Lean {}\n"
+_HEADER_PATTERN = re.compile(r"-- lilproof: checked with Lean (\S+)\n")
+
+
+def _read_record(record: Path) -> tuple[str | None, str] | None:
+    """The Lean version that checked a record (None if not noted) and its source."""
+    try:
+        text = record.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    header = _HEADER_PATTERN.match(text)
+    if header is None:
+        return None, text
+    return header[1], text[header.end() :]
+
+
+def _same_stem(record: Path) -> list[Path]:
+    """Every record of the same function and theorem, `record` included if it exists."""
     stem = record.name.rsplit(".", 2)[0]
+    return [p for p in record.parent.glob(f"{stem}.*.lean") if p.name.rsplit(".", 2)[0] == stem]
+
+
+def _write_record(record: Path, source: str, version: str) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        for old in record.parent.glob(f"{stem}.*.lean"):
-            if old.name.rsplit(".", 2)[0] == stem:
-                old.unlink()
-        record.write_text(source, encoding="utf-8")
+        for old in _same_stem(record):
+            old.unlink()
+        record.write_text(_HEADER.format(version) + source, encoding="utf-8")
     except OSError:
         pass  # A read-only install still runs; it just proves again next time.
+
+
+def _version_note(record: Path, source: str, version: str) -> str | None:
+    """Lean `version` rejected the proof: say if another Lean release recorded it."""
+    for old in sorted(_same_stem(record), key=lambda p: p != record):
+        stored = _read_record(old)
+        if stored is None or stored[0] in (None, version):
+            continue
+        if old == record and stored[1] == source:
+            return f"recorded with Lean {stored[0]}; Lean {version} rejects it"
+        return (
+            f"an earlier version of this proof was recorded with Lean {stored[0]}; "
+            f"this is Lean {version}"
+        )
+    return None
+
+
+class _Usage:
+    """What `LILPROOF=check` and `LILPROOF=prune` saw in this process."""
+
+    def __init__(self) -> None:
+        self.used: set[Path] = set()  # resolved paths of every record used or written
+        self.modules: set[tuple[Path, str]] = set()  # (record directory, module stem)
+        self.failed = False  # a proof failed, so some records may not have been reached
+
+
+_usage = _Usage()
+
+
+def _report_unused() -> None:
+    """At exit, the records of modules that ran proofs in this process that no
+    proof used: `LILPROOF=prune` deletes them, `LILPROOF=check` lists them.
+
+    Only those modules' records are considered, so a process proving one
+    module never touches the records of another sharing the directory."""
+    mode = os.environ.get("LILPROOF")
+    used, modules, failed = _usage.used, _usage.modules, _usage.failed
+    _usage.__init__()
+    if mode not in ("check", "prune") or not used:
+        return
+    if failed:
+        if mode == "prune":
+            print("lilproof: a proof failed, so no records were pruned", file=sys.stderr)
+        return
+    unused = sorted(
+        p
+        for directory, module in modules
+        for p in directory.glob(f"{module}.*.lean")
+        if p.resolve() not in used
+    )
+    if mode == "prune":
+        for p in unused:
+            p.unlink()
+            print(f"lilproof: deleted unused record {p}", file=sys.stderr)
+    elif unused:
+        print(
+            "lilproof: records no proof used (delete them, or rerun with LILPROOF=prune):",
+            *unused,
+            sep="\n  ",
+            file=sys.stderr,
+        )
+
+
+atexit.register(_report_unused)
 
 
 def _failure(
@@ -118,7 +238,7 @@ def _failure(
 ) -> ProofError:
     found = None
     if result.errors:
-        found = _counterexample(func, theorem)
+        found = _counterexample(program, func, theorem)
     if found is not None:
         # Python itself shows the theorem is false; Lean's goal dump adds nothing.
         call = ", ".join(f"{k}={v}" for k, v in found.items())
@@ -143,20 +263,25 @@ def _failure(
     return ProofError(message, program=program, lean_output=result.output, counterexample=found)
 
 
-_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
+_INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
+_BOOL_PROBES = (False, True)
 _BUDGET = 20_000
 
 
-def _counterexample(func: types.FunctionType, theorem: types.FunctionType) -> dict[str, int] | None:
+def _counterexample(
+    program: Program, func: types.FunctionType, theorem: types.FunctionType
+) -> dict[str, int | bool] | None:
     """Run the theorem in Python on sample inputs, looking for one where it is False."""
-    params = theorem.__code__.co_varnames[: theorem.__code__.co_argcount]
+    names = [p for p, _ in program.params]
+    probes = [_INT_PROBES if t == INT else _BOOL_PROBES for _, t in program.params]
     runnable = _bind(theorem, func)
-    if len(_PROBES) ** len(params) <= _BUDGET:
-        inputs = itertools.product(_PROBES, repeat=len(params))
+    if math.prod(len(p) for p in probes) <= _BUDGET:
+        inputs = itertools.product(*probes)
     else:
         rng = random.Random(0)
-        pool = [*_PROBES, *range(-1000, 1001)]
-        inputs = (tuple(rng.choice(pool) for _ in params) for _ in range(_BUDGET))
+        wide = [*_INT_PROBES, *range(-1000, 1001)]
+        pools = [wide if p is _INT_PROBES else p for p in probes]
+        inputs = (tuple(rng.choice(pool) for pool in pools) for _ in range(_BUDGET))
     for args in inputs:
         try:
             holds = runnable(*args)
@@ -165,7 +290,7 @@ def _counterexample(func: types.FunctionType, theorem: types.FunctionType) -> di
             # problem (say, a helper whose name is not bound yet): give up.
             return None
         if not holds:
-            return dict(zip(params, args))
+            return dict(zip(names, args))
     return None
 
 

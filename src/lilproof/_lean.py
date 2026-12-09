@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shutil
@@ -38,6 +39,7 @@ class Result:
     output: str
     messages: tuple[Message, ...]
     axioms: frozenset[str] | None  # None when Lean printed no axiom report
+    version: str  # the Lean release that ran, e.g. "4.36.0"
 
     @property
     def errors(self) -> list[Message]:
@@ -70,13 +72,19 @@ def find_lean() -> str:
     )
 
 
-def run(source: str) -> Result:
+def run(source: str, cwd: Path | None = None) -> Result:
+    """Check `source` with Lean, started in `cwd` so elan honours a `lean-toolchain` there."""
     lean = find_lean()
     with tempfile.TemporaryDirectory(prefix="lilproof-") as d:
         path = Path(d, "Proof.lean")
         path.write_text(source, encoding="utf-8")
         r = subprocess.run(
-            [lean, str(path)], capture_output=True, text=True, encoding="utf-8", check=False
+            [lean, str(path)],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
         )
     output = (r.stdout + r.stderr).replace(str(path), "Proof.lean")
     report = _AXIOM_REPORT.search(output)
@@ -84,7 +92,17 @@ def run(source: str) -> Result:
     if report is not None:
         axioms = frozenset(a.strip() for a in (report[1] or "").split(",") if a.strip())
     output = _AXIOM_REPORT.sub("", output)
-    return Result(r.returncode, output, _messages(output), axioms)
+    return Result(r.returncode, output, _messages(output), axioms, _version(lean, cwd))
+
+
+@functools.cache
+def _version(lean: str, cwd: Path | None) -> str:
+    """The release `lean --version` reports; elan may pick a different one per directory."""
+    r = subprocess.run(
+        [lean, "--version"], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    m = re.search(r"version ([^,\s)]+)", r.stdout)
+    return m[1] if m else "unknown"
 
 
 def _messages(output: str) -> tuple[Message, ...]:

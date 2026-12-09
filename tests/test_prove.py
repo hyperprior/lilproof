@@ -1,3 +1,5 @@
+from typing import Final
+
 import pytest
 from conftest import needs_lean
 
@@ -141,6 +143,49 @@ def facts() -> bool:
 def test_translation_agrees_with_python():
     assert facts()
     prove(facts, tactic="decide")(branches)
+
+
+LIMIT: Final = 10
+
+
+def capped(x: int, enabled: bool) -> int:
+    if enabled:
+        return min(x, LIMIT)
+    return x
+
+
+def capped_bounds(x: int, enabled: bool) -> bool:
+    return implies(enabled, capped(x, enabled) <= LIMIT) and implies(
+        not enabled, capped(x, enabled) == x
+    )
+
+
+def capped_always_at_most_limit(x: int, enabled: bool) -> bool:
+    return capped(x, enabled) <= LIMIT
+
+
+def test_bool_parameters_and_final_constants():
+    prove(capped_bounds)(capped)
+
+
+def test_counterexample_with_a_bool_parameter():
+    with pytest.raises(ProofError) as e:
+        prove(capped_always_at_most_limit)(capped)
+    found = e.value.counterexample
+    assert found is not None and found["enabled"] is False
+    assert capped_always_at_most_limit(**found) is False
+
+
+def square(x: int) -> int:
+    return x * x
+
+
+def squares_are_non_negative(x: int, y: int) -> bool:
+    return square(x) >= 0 and square(x - y) + x * y * (x * y) >= 0
+
+
+def test_non_linear_facts_need_no_tactic():
+    prove(squares_are_non_negative)(square)
 
 
 def test_helpers_and_nested_functions():

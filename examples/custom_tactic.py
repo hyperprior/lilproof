@@ -1,26 +1,26 @@
-"""When the default proof is not enough. `grind`'s arithmetic is linear, so it
-cannot show a square is non-negative; `tactic=` supplies the Lean proof instead.
+"""When the default proof is not enough. `grind` knows squares and products of
+same-signed numbers are non-negative, but not which square to look at:
+`x*x + y*y - 2*x*y` is `(x - y)*(x - y)`. `tactic=` supplies that hint.
 Python names keep their spelling in Lean."""
 
 from lilproof import prove
 
 
-def never_negative(x: int) -> bool:
-    return square(x) >= 0
+def never_negative(x: int, y: int) -> bool:
+    return spread(x, y) >= 0
 
 
 @prove(
     never_negative,
     tactic="""
-        unfold square
-        rcases Int.le_total 0 x with h | h
-        · exact Int.mul_nonneg h h
-        · exact Int.mul_nonneg_of_nonpos_of_nonpos h h
+        unfold spread
+        have h : 0 ≤ (x - y) * (x - y) := by grind
+        grind
     """,
 )
-def square(x: int) -> int:
-    return x * x
+def spread(x: int, y: int) -> int:
+    return x * x + y * y - 2 * x * y
 
 
 if __name__ == "__main__":
-    print(square(-12))  # 144
+    print(spread(3, -4))  # 49

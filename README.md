@@ -39,8 +39,11 @@ ProofError: example.py:3: clamp_bounds: false: clamp_bounds(lo=0, hi=-1, x=0) re
 ```
 
 When there is no counterexample, the error has Lean's messages, each pointing at the Python
-function it is about, and the generated Lean. `tactic=` replaces the default proof,
-`grind [every translated function]`:
+function it is about, and the generated Lean. The default proof is `grind` told to unfold
+every translated function, with lemmas about the signs of products and squares (so
+`x * x >= 0` needs no help). `tactic=` replaces it
+([`examples/custom_tactic.py`](https://github.com/hyperprior/lilproof/blob/main/examples/custom_tactic.py)
+gives `grind` a hint):
 
 ```python
 @prove(clamp_bounds, tactic="unfold clamp\nomega")
@@ -56,15 +59,18 @@ pip install lilproof
 ```
 
 Proving needs [Lean 4](https://lean-lang.org/install/) (`elan` installs it). lilproof uses
-`$LILPROOF_LEAN`, then `lean` on `PATH`, then `~/.elan/bin/lean`.
+`$LILPROOF_LEAN`, then `lean` on `PATH`, then `~/.elan/bin/lean`. Lean runs in the directory
+of the module being proved, so through elan a `lean-toolchain` file beside or above the
+module (e.g. `leanprover/lean4:v4.36.0`) pins the Lean release.
 
 ## Only the author needs Lean
 
 Each proof is recorded in a `.lilproof/` directory beside its module, named after the
-function and theorem and the hash of the generated Lean. While the Lean is unchanged,
-the record stands in for running Lean. Commit `.lilproof/` and ship it in your package:
-users, CI and production then import without Lean, and without the second or so Lean takes
-per proof.
+function and theorem and the hash of the generated Lean. A record is a
+`-- lilproof: checked with Lean 4.36.0` line, then the generated Lean. While the Lean is
+unchanged, the record stands in for running Lean. Commit `.lilproof/` and ship it in your
+package: users, CI and production then import without Lean, and without the second or so
+Lean takes per proof.
 
 In CI, rerun every proof and require each to be recorded:
 
@@ -72,11 +78,18 @@ In CI, rerun every proof and require each to be recorded:
 LILPROOF=check pytest
 ```
 
+If Lean then rejects a proof that a different Lean release recorded, the error says so.
+At exit, `LILPROOF=check` also lists the records no proof used of each module that ran
+proofs: those of renamed or deleted functions and theorems. `LILPROOF=prune pytest` proves
+like the default mode and deletes them at exit (unless a proof failed). Records of modules
+the process never imported are left alone, so a deleted module's records are yours to remove.
+
 `LILPROOF_DIR` puts all records in one directory instead.
 
 ## What translates
 
-Functions whose parameters are annotated `int` and which return `int` or `bool`, built from:
+Functions whose parameters are annotated `int` or `bool` and which return `int` or `bool`,
+built from:
 
 | Python | Lean |
 | --- | --- |
@@ -87,14 +100,18 @@ Functions whose parameters are annotated `int` and which return `int` or `bool`,
 | `and`, `or`, `not`, `implies(p, q)` | `∧`, `∨`, `¬`, `→` |
 | `min`, `max`, `abs` | `Min.min`, `Max.max`, `if` |
 | `if`/`elif`/`else`, early `return`, `a if c else b` | `if … then … else` |
-| `y = …`, `y += …`, `y: int = …`; an `if` that only assigns | `let`, bound once; the `if` picks each changed value |
+| `y = …`, `y += …`, `y: int = …` | `let`, bound once |
+| an `if` after which both branches may continue | the rest of the function as one local function, called from each branch |
+| `bool` parameters | `Bool` |
+| module-level `NAME: Final = 3` (int or bool literal) | its value |
 | calls to other such functions | `def`s returning `Int`, or `Bool` for `bool` functions |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
 loosely: floats and `/`, `//` and `%` by anything but a positive literal (Python floors and
 raises on zero, Lean divides Euclidean and returns 0), loops, recursion, module-level
-variables, keyword arguments, truthiness of ints, and decorators between `@prove` and `def`.
+variables not declared `Final`, keyword arguments, truthiness of ints, and decorators between
+`@prove` and `def`.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.

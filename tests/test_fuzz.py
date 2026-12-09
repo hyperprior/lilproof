@@ -15,7 +15,8 @@ from lilproof._translate import NAMESPACE, translate
 SEED = 0
 FUNCTIONS = 100
 INPUTS_PER_FUNCTION = 3
-PARAMS = ("x", "y", "z")
+PARAMS = ("x", "y", "z")  # ints
+FLAG = "flag"  # a bool parameter
 MAX_GROWTH = 12  # characters of Lean per character of Python
 
 
@@ -30,7 +31,9 @@ class Generator:
     def int_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
         if depth == 0 or r.random() < 0.2:
-            return r.choice([*names, *names, str(r.randint(0, 9)), f"-{r.randint(1, 9)}"])
+            return r.choice(
+                [*names, *names, str(r.randint(0, 9)), f"-{r.randint(1, 9)}", "K", "NEG"]
+            )
 
         def sub() -> str:
             return self.int_expr(names, depth - 1)
@@ -55,15 +58,14 @@ class Generator:
             case "ifexp":
                 return f"({sub()} if {self.bool_expr(names, depth - 1)} else {sub()})"
             case "call":
-                args = ", ".join(sub() for _ in PARAMS)
-                return f"{r.choice(self.int_helpers)}({args})"
+                return f"{r.choice(self.int_helpers)}({self.call_args(names, depth - 1)})"
         raise AssertionError
 
     def bool_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
         if depth == 0 or r.random() < 0.3:
-            if r.random() < 0.1:
-                return r.choice(["True", "False"])
+            if r.random() < 0.15:
+                return r.choice(["True", "False", FLAG, FLAG, "ON"])
             ops = ["<", "<=", ">", ">=", "==", "!="]
             terms = [self.int_expr(names, max(depth - 1, 0)) for _ in range(r.randint(2, 3))]
             out = terms[0]
@@ -88,9 +90,12 @@ class Generator:
             case "ifexp":
                 return f"({sub()} if {sub()} else {sub()})"
             case "call":
-                args = ", ".join(self.int_expr(names, depth - 1) for _ in PARAMS)
-                return f"{r.choice(self.bool_helpers)}({args})"
+                return f"{r.choice(self.bool_helpers)}({self.call_args(names, depth - 1)})"
         raise AssertionError
+
+    def call_args(self, names: list[str], depth: int) -> str:
+        ints = [self.int_expr(names, depth) for _ in PARAMS]
+        return ", ".join([*ints, self.bool_expr(names, depth)])
 
     def expr(self, returns: str, names: list[str], depth: int) -> str:
         if returns == "int":
@@ -128,14 +133,21 @@ class Generator:
         return lines
 
     def branch(self, returns: str, names: list[str], level: int) -> list[str]:
-        if level < 1 and self.rng.random() < 0.5:
-            return self.block(returns, names, level + 1)
-        name = self.rng.choice(names)
-        return [f"{name} = {self.int_expr(names, 2)}"]  # falls through
+        r = self.rng
+        name = r.choice(names)
+        fall_through = f"{name} = {self.int_expr(names, 2)}"
+        match r.choice(["returns", "assigns", "both"]) if level < 2 else "assigns":
+            case "returns":
+                return self.block(returns, names, level + 1)
+            case "both":  # returns on one path, continues on the other
+                inner = [f"if {self.bool_expr(names, 1)}:"]
+                inner += ["    " + s for s in self.branch(returns, names, level + 1)]
+                return [*inner, f"    return {self.expr(returns, names, 1)}", fall_through]
+        return [fall_through]
 
     def function(self, name: str, returns: str) -> str:
         body = self.block(returns, list(PARAMS))
-        params = ", ".join(f"{p}: int" for p in PARAMS)
+        params = ", ".join([*(f"{p}: int" for p in PARAMS), f"{FLAG}: bool"])
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
 
 
@@ -147,7 +159,12 @@ def _module(tmp_path, rng: random.Random):
         name = f"f{i}"
         functions.append(gen.function(name, returns))
         (gen.int_helpers if returns == "int" else gen.bool_helpers).append(name)
-    source = "from lilproof import implies\n\n\n" + "\n\n\n".join(functions) + "\n"
+    source = (
+        "from typing import Final\n\nfrom lilproof import implies\n\n"
+        "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
+        + "\n\n\n".join(functions)
+        + "\n"
+    )
     path = tmp_path / "fuzzed.py"
     path.write_text(source)
     spec = importlib.util.spec_from_file_location("fuzzed", path)
@@ -174,6 +191,7 @@ def test_lean_computes_what_python_computes(tmp_path):
             args = [
                 rng.choice([rng.randint(-12, 12), rng.randint(-(10**6), 10**6)]) for _ in PARAMS
             ]
+            args.append(rng.choice([True, False]))
             result = f(*args)
             call = f"{name}({', '.join(map(str, args))})"
             if isinstance(result, bool):

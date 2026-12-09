@@ -7,12 +7,15 @@ theorem into Lean 4 and has Lean's kernel prove the theorem for all inputs.
 
 - `src/lilproof/_translate.py`: Python AST → Lean. Owns the supported subset, type checking
   (`Int`/`Prop`), name resolution, and `Program` (generated source + line→Python mapping).
-- `src/lilproof/_lean.py`: finds and runs `lean`, parses messages and the `#print axioms`
-  report, applies the trust policy (`STANDARD_AXIOMS`).
-- `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`,
-  counterexample search in Python.
+- `src/lilproof/_lean.py`: finds and runs `lean` (in the module's directory, so elan honours
+  a `lean-toolchain` there), parses messages and the `#print axioms` report, applies the
+  trust policy (`STANDARD_AXIOMS`).
+- `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`
+  and `LILPROOF=prune` (an `atexit` report of unused records), counterexample search in
+  Python.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
-  through Lean; skipped when Lean is missing. `tests/test_examples.py` runs each example
+  through Lean; skipped when Lean is missing. `tests/test_records.py`: record format, Lean
+  versions, prune and check reports. `tests/test_examples.py` runs each example
   with `LILPROOF=check`. `tests/test_fuzz.py` generates random functions from the subset
   (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
   one batched file.
@@ -52,7 +55,9 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
 - Generated Lean is deterministic: records are keyed by its SHA-256, so any change to the
   output invalidates every user's committed `.lilproof/` records. Treat output changes as
   user-visible and note them in the release. Rerun the examples to refresh their records,
-  and delete the stale ones.
+  and delete the stale ones (`refresh-examples` does). A record is a
+  `-- lilproof: checked with Lean <version>` line, then exactly the generated source; only
+  that header is ignored when comparing, and headerless records are still accepted.
 - Python 3.10+ (uses `match`); no runtime dependencies.
 
 ## Releasing
