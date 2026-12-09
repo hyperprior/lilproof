@@ -241,8 +241,9 @@ def _failure(
         found = _counterexample(program, func, theorem)
     if found is not None:
         # Python itself shows the theorem is false; Lean's goal dump adds nothing.
-        call = ", ".join(f"{k}={v}" for k, v in found.items())
-        message = f"{program.origin}: false: {theorem.__name__}({call}) returns False"
+        args, outcome = found
+        call = ", ".join(f"{k}={v}" for k, v in args.items())
+        message = f"{program.origin}: false: {theorem.__name__}({call}) {outcome}"
     elif result.errors:
         lines = [
             (
@@ -260,7 +261,12 @@ def _failure(
         )
     else:
         message = f"{program.origin}: Lean failed (exit {result.returncode})\n{result.output}"
-    return ProofError(message, program=program, lean_output=result.output, counterexample=found)
+    return ProofError(
+        message,
+        program=program,
+        lean_output=result.output,
+        counterexample=found[0] if found else None,
+    )
 
 
 _INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
@@ -270,8 +276,9 @@ _BUDGET = 20_000
 
 def _counterexample(
     program: Program, func: types.FunctionType, theorem: types.FunctionType
-) -> dict[str, int | bool] | None:
-    """Run the theorem in Python on sample inputs, looking for one where it is False."""
+) -> tuple[dict[str, int | bool], str] | None:
+    """Run the theorem in Python on sample inputs, looking for one where it
+    returns False or raises; the inputs and what happened."""
     names = [p for p, _ in program.params]
     probes = [_INT_PROBES if t == INT else _BOOL_PROBES for _, t in program.params]
     runnable = _bind(theorem, func)
@@ -285,12 +292,14 @@ def _counterexample(
     for args in inputs:
         try:
             holds = runnable(*args)
+        except ZeroDivisionError as e:
+            return dict(zip(names, args)), f"raises {type(e).__name__}"
         except Exception:  # noqa: BLE001
-            # The translated subset cannot raise, so this is an environment
-            # problem (say, a helper whose name is not bound yet): give up.
+            # The translated subset raises nothing else, so this is an
+            # environment problem (say, a helper not bound yet): give up.
             return None
         if not holds:
-            return dict(zip(names, args))
+            return dict(zip(names, args)), "returns False"
     return None
 
 

@@ -96,6 +96,7 @@ built from:
 | `+`, `-`, `*`, unary `-` | `Int` arithmetic |
 | `x ** 3` (non-negative literal exponent) | `x ^ 3` |
 | `x // 4`, `x % 4` (positive literal divisor) | `x / 4`, `x % 4` |
+| `x // y`, `x % y` (any divisor) | `Int.fdiv x y`, `Int.fmod x y`, which floor like Python |
 | `<`, `<=`, `==`, `!=`, chains like `a <= b < c` | `<`, `≤`, `=`, `≠`, `∧` |
 | `and`, `or`, `not`, `implies(p, q)` | `∧`, `∨`, `¬`, `→` |
 | `min`, `max`, `abs` | `Min.min`, `Max.max`, `if` |
@@ -108,10 +109,8 @@ built from:
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
-loosely: floats and `/`, `//` and `%` by anything but a positive literal (Python floors and
-raises on zero, Lean divides Euclidean and returns 0), loops, recursion, module-level
-variables not declared `Final`, keyword arguments, truthiness of ints, and decorators between
-`@prove` and `def`.
+loosely: floats and `/`, loops, recursion, module-level variables not declared `Final`,
+keyword arguments, truthiness of ints, and decorators between `@prove` and `def`.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.
@@ -119,6 +118,20 @@ decorates. Stack `@prove` to prove several theorems.
 `lilproof.to_lean(func, theorem)` returns the Lean without running it.
 [`examples/`](https://github.com/hyperprior/lilproof/tree/main/examples) has runnable
 examples of each feature.
+
+### Code that can raise
+
+`x // y` and `x % y` raise `ZeroDivisionError` when `y` is 0, where Lean would return 0.
+So a theorem that may divide by zero also claims that it never does: lilproof proves that
+evaluating the theorem raises nothing, following Python's short-circuiting, and then that it
+returns `True`. A theorem that raises on some input is false, and the counterexample says so:
+
+```text
+ProofError: ratio.py:9: bounded: false: bounded(a=0, b=0) raises ZeroDivisionError
+```
+
+Guard the division the way the code would: `b == 0 or total(a, b) <= a`. `implies(p, q)` is
+an ordinary call, so it evaluates `q` even when `p` is false: it cannot guard.
 
 ## What is proved, and what is trusted
 

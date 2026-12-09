@@ -126,6 +126,14 @@ def branches(x: int) -> int:
     return z
 
 
+def divide(a: int, b: int) -> int:
+    return a // b
+
+
+def remainder(a: int, b: int) -> int:
+    return a % b
+
+
 def facts() -> bool:
     return (
         floor_division(-7) == -4 + 2
@@ -137,12 +145,37 @@ def facts() -> bool:
         and branches(1) == 3
         and branches(-1) == 0
         and not (0 < branches(-1) <= 1)
+        and divide(-7, 2) == -4
+        and divide(7, -2) == -4
+        and divide(-7, -2) == 3
+        and remainder(-7, -2) == -1
+        and remainder(7, -2) == -1
+        and remainder(-7, 2) == 1
+        and 7 // -2 == -4
     )
 
 
 def test_translation_agrees_with_python():
     assert facts()
     prove(facts, tactic="decide")(branches)
+
+
+def quotient_times_divisor_at_most(a: int, b: int) -> bool:
+    return divide(a, b) * b <= a  # raises when b == 0
+
+
+def guarded_quotient_times_divisor_at_most(a: int, b: int) -> bool:
+    return b <= 0 or divide(a, b) * b <= a
+
+
+def test_a_theorem_that_can_raise_is_false():
+    with pytest.raises(ProofError, match="raises ZeroDivisionError") as e:
+        prove(quotient_times_divisor_at_most)(divide)
+    assert e.value.counterexample["b"] == 0
+
+
+def test_a_guarded_division_proves():
+    prove(guarded_quotient_times_divisor_at_most)(divide)
 
 
 LIMIT: Final = 10

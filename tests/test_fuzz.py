@@ -49,7 +49,9 @@ class Generator:
             case "pow":
                 return f"({sub()} ** {r.randint(0, 3)})"
             case "div":
-                return f"({sub()} {r.choice(['//', '%'])} {r.randint(1, 7)})"
+                # A literal, possibly negative, or any expression, which may be 0.
+                divisor = r.choice([str(r.randint(1, 7)), f"(-{r.randint(1, 7)})", sub()])
+                return f"({sub()} {r.choice(['//', '%'])} {divisor})"
             case "abs":
                 return f"abs({sub()})"
             case "minmax":
@@ -177,39 +179,60 @@ def _value(v: object) -> str:
     return f"({v})" if isinstance(v, int) and v < 0 else str(v)
 
 
+def _lean_value(v: int | bool) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return f"({v} : Int)"
+
+
 @needs_lean
 def test_lean_computes_what_python_computes(tmp_path):
     rng = random.Random(SEED)
     module, names, path = _module(tmp_path, rng)
 
-    # One theorem per function: its Python results on a few inputs.
-    theorems = []
+    # One theorem per function: its Python results on a few inputs. Inputs on
+    # which Python raises become Lean checks that `«f'ok»` is false there.
+    theorems, raising = {}, []
     for name in names:
         f = getattr(module, name)
         facts = []
-        for _ in range(INPUTS_PER_FUNCTION):
+        for _ in range(INPUTS_PER_FUNCTION * 3):
+            if len(facts) == INPUTS_PER_FUNCTION:
+                break
             args = [
-                rng.choice([rng.randint(-12, 12), rng.randint(-(10**6), 10**6)]) for _ in PARAMS
+                rng.choice([rng.randint(-2, 2), rng.randint(-12, 12), rng.randint(-(10**6), 10**6)])
+                for _ in PARAMS
             ]
             args.append(rng.choice([True, False]))
-            result = f(*args)
+            try:
+                result = f(*args)
+            except ZeroDivisionError:
+                ok_call = " ".join([f"«{name}'ok»", *map(_lean_value, args)])
+                raising.append((name, f"example : ({ok_call}) = false := by decide +kernel"))
+                continue
             call = f"{name}({', '.join(map(str, args))})"
             if isinstance(result, bool):
                 facts.append(call if result else f"not {call}")
             else:
                 facts.append(f"{call} == {_value(result)}")
-        theorems.append(f"def t_{name}() -> bool:\n    return " + " and ".join(facts))
+        if facts:
+            theorems[name] = f"def t_{name}() -> bool:\n    return " + " and ".join(facts)
     with path.open("a") as out:
-        out.write("\n\n" + "\n\n\n".join(theorems) + "\n")
+        out.write("\n\n" + "\n\n\n".join(theorems.values()) + "\n")
     spec = importlib.util.spec_from_file_location("fuzzed", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
     # Merge every program into one file; helpers shared between them appear once.
     seen: set[str] = set()
-    lines = ["set_option linter.unusedVariables false", f"namespace {NAMESPACE}", ""]
+    lines = [
+        "set_option linter.unusedVariables false",
+        "set_option synthInstance.maxSize 4096",
+        f"namespace {NAMESPACE}",
+        "",
+    ]
     owners: list[tuple[int, str]] = []  # (first Lean line, Python function)
-    for name in names:
+    for name in theorems:
         program = translate(getattr(module, name), getattr(module, f"t_{name}"), "decide +kernel")
         for decl in program.declarations:
             # #14: each local is bound once and assign-only `if`s are merged,
@@ -221,6 +244,10 @@ def test_lean_computes_what_python_computes(tmp_path):
             seen.add(decl.text)
             owners.append((len(lines) + 1, decl.origin.name))
             lines += decl.text.splitlines() + [""]
+    for name, check in raising:
+        if name in theorems:  # so `«f'ok»` has been defined
+            owners.append((len(lines) + 1, f"{name} (raises)"))
+            lines += [check, ""]
     lines.append(f"end {NAMESPACE}")
     result = _lean.run("\n".join(lines) + "\n")
 

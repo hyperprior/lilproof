@@ -13,6 +13,7 @@ uv run python examples/clamp.py
 | [`months.py`](months.py) | `if`/early returns, `%`, local variables, a `bool` helper as a Lean `Bool` def |
 | [`distance.py`](distance.py) | `abs`, properties relating several calls (triangle inequality) |
 | [`custom_tactic.py`](custom_tactic.py) | `tactic=` for a non-linear fact the default proof cannot find |
+| [`division.py`](division.py) | `//` by a variable: a guarded theorem proves, an unguarded one raises `ZeroDivisionError` |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean

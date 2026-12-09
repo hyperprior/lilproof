@@ -15,14 +15,6 @@ def true_div(x: int) -> int:
     return x / 2
 
 
-def mod_by_variable(x: int, k: int) -> int:
-    return x % k
-
-
-def negative_divisor(x: int) -> int:
-    return x // -2
-
-
 def loop(x: int) -> int:
     for _ in range(3):
         x += 1
@@ -90,10 +82,6 @@ def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
 
 
-def two_args(x: int, k: int) -> bool:
-    return TARGET(x, k) == TARGET(x, k)
-
-
 TARGET = None
 
 
@@ -101,8 +89,6 @@ TARGET = None
     ("func", "reason"),
     [
         (true_div, "float"),
-        (mod_by_variable, "positive integer literal"),
-        (negative_divisor, "positive integer literal"),
         (loop, "loops"),
         (recursive, "recursion"),
         (uses_global, "`Final` module constants"),
@@ -118,9 +104,9 @@ TARGET = None
 )
 def test_rejects(func, reason, monkeypatch):
     monkeypatch.setitem(globals(), "TARGET", func)
-    theorem = two_args if func is mod_by_variable else one_arg
+
     with pytest.raises(Unsupported, match=reason) as e:
-        to_lean(func, theorem)
+        to_lean(func, one_arg)
     assert __file__ in str(e.value)
 
 

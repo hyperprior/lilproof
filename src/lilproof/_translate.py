@@ -10,6 +10,7 @@ import __future__
 
 import ast
 import builtins
+import contextlib
 import functools
 import inspect
 import itertools
@@ -106,12 +107,15 @@ class Program:
         return self.origin
 
 
-# Locals the Python assigns but never reads would each draw a warning. The
-# lemmas give `grind` the sign facts about products it cannot derive itself
-# (its arithmetic is linear); `grind_pattern` makes it apply them to every
-# matching product. Their names contain `'`, so no Python name can clash.
+# Locals the Python assigns but never reads would each draw a warning, and
+# `decide` on a long statement needs a `Decidable` instance as large as it.
+# The lemmas give `grind` facts it cannot derive itself (its arithmetic is
+# linear): the signs of products and squares, and how `/` and `%` relate for
+# any divisor. `grind_pattern` makes it apply them to every matching term.
+# Their names contain `'`, so no Python name can clash.
 _HEADER = f"""\
 set_option linter.unusedVariables false
+set_option synthInstance.maxSize 4096
 namespace {NAMESPACE}
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -126,6 +130,17 @@ theorem «lilproof'mul_nonpos» (a b : Int) : 0 ≤ a → b ≤ 0 → a * b ≤ 
 grind_pattern «lilproof'mul_nonpos» => a * b
 theorem «lilproof'pow_two» (a : Int) : a ^ 2 = a * a := by simp [Int.pow_succ, Int.pow_zero]
 grind_pattern «lilproof'pow_two» => a ^ 2
+theorem «lilproof'ediv_add_emod» (a b : Int) : b * (a / b) + a % b = a := Int.mul_ediv_add_emod a b
+grind_pattern «lilproof'ediv_add_emod» => a / b
+grind_pattern «lilproof'ediv_add_emod» => a % b
+theorem «lilproof'emod_nonneg» (a b : Int) : b ≠ 0 → 0 ≤ a % b := Int.emod_nonneg a
+grind_pattern «lilproof'emod_nonneg» => a % b
+theorem «lilproof'emod_lt» (a b : Int) : b ≠ 0 → a % b < b.natAbs := fun h => Int.emod_lt a h
+grind_pattern «lilproof'emod_lt» => a % b
+theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.ediv_le_self b
+grind_pattern «lilproof'ediv_le_self» => a / b
+theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
+grind_pattern «lilproof'ediv_nonneg» => a / b
 """
 
 
@@ -247,16 +262,48 @@ def _returns(stmts: list[ast.stmt]) -> bool:
     return any(isinstance(n, ast.Return) for s in stmts for n in ast.walk(s))
 
 
+def _partial_op(node: ast.AST) -> bool:
+    """`a // b` or `a % b` where `b` is not a positive literal: raises when `b` is 0."""
+    match node:
+        case ast.BinOp(op=ast.FloorDiv() | ast.Mod(), right=ast.Constant(value=int() as k)) if (
+            not isinstance(k, bool) and k > 0
+        ):
+            return False
+        case ast.BinOp(op=ast.FloorDiv() | ast.Mod()):
+            return True
+    return False
+
+
+def _conj(*parts: str | None) -> str | None:
+    """The conjunction of the parts that are not None; None if there are none."""
+    present = [p for p in parts if p is not None]
+    if not present:
+        return None
+    return present[0] if len(present) == 1 else "(" + " ∧ ".join(present) + ")"
+
+
+def _guard(ok: str | None, term: str) -> str:
+    """In ok mode, whose terms are `Bool`s: `ok` (a Prop) holds, and then `term`.
+    `Bool` rather than `Prop`, so `decide` never needs an instance for a whole
+    body of `let`s and local functions, only for each small condition."""
+    return term if ok is None else f"(decide {ok} && {term})"
+
+
 class _Translator:
     def __init__(self, target: types.FunctionType):
         # `target` is being decorated, so its module-level name is not bound yet.
         self.target = target
         self.parsed: dict[types.FunctionType, _Function] = {}
-        self.defs: dict[types.FunctionType, Declaration] = {}
+        self.defs: dict[object, Declaration] = {}  # by function, or (function, "ok")
+        self.def_names: list[str] = []  # Lean names of `defs`, for the default proof
         self.lean_names: dict[str, types.FunctionType] = {}
         self.stack: list[types.FunctionType] = []
         self.called_target = False
         self.counters: list[Iterator[int]] = []
+        self.partials: dict[types.FunctionType, bool] = {}
+        # In "ok" mode a body translates to when running it raises no exception
+        # (a Prop), rather than to what it returns.
+        self.ok_mode = False
 
     def function(self, fn: object) -> _Function:
         if fn not in self.parsed:
@@ -288,7 +335,8 @@ class _Translator:
         """Emit `fn` as a Lean `def`, after the functions it calls.
 
         A `bool` function returns a Lean `Bool`, the `decide` of its statement,
-        so a call to it can stand in an `if` condition."""
+        so a call to it can stand in an `if` condition. A function that can
+        raise (see `partial`) also gets `«f'ok»`: whether a call returns."""
         if fn.obj in self.defs:
             return
         env = _param_env(fn.params)
@@ -300,6 +348,46 @@ class _Translator:
         self.defs[fn.obj] = Declaration(
             fn.origin, f"def {lean_name(fn.name)}{binders} : {typ} :=\n  {body}\n"
         )
+        self.def_names.append(lean_name(fn.name))
+        if self.partial(fn):
+            with self.mode(ok=True):
+                ok = self.translate(fn, env)
+            name = lean_name(f"{fn.name}'ok")
+            self.defs[fn.obj, "ok"] = Declaration(
+                fn.origin, f"def {name}{binders} : Bool :=\n  {ok}\n"
+            )
+            self.def_names.append(name)
+
+    @contextlib.contextmanager
+    def mode(self, *, ok: bool) -> Iterator[None]:
+        saved, self.ok_mode = self.ok_mode, ok
+        try:
+            yield
+        finally:
+            self.ok_mode = saved
+
+    def partial(self, fn: _Function) -> bool:
+        """Whether calling `fn` can raise: it divides by something other than a
+        positive literal, or calls a function that can raise."""
+        if fn.obj not in self.partials:
+            self.partials[fn.obj] = False  # recursion is rejected elsewhere
+            for node in (n for s in fn.body for n in ast.walk(s)):
+                if _partial_op(node):
+                    self.partials[fn.obj] = True
+                    break
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                    try:
+                        callee = self.resolve(fn, node, node.func.id)
+                    except Unsupported:
+                        continue  # reported when the call is translated
+                    if (
+                        isinstance(callee, types.FunctionType)
+                        and callee is not implies
+                        and self.partial(self.function(callee))
+                    ):
+                        self.partials[fn.obj] = True
+                        break
+        return self.partials[fn.obj]
 
     def fresh(self, name: str) -> str:
         # Python names cannot contain `'`, so these never clash with them.
@@ -337,34 +425,44 @@ class _Translator:
                             s,
                             f"returns {_PYTHON[typ]}, but {fn.name} returns {_PYTHON[fn.returns]}",
                         )
+                    if self.ok_mode:
+                        ok = self.ok(fn, value, env)
+                        return "true" if ok is None else f"(decide {ok})"
                     return wrap(code)
                 case ast.If(test=test, body=body, orelse=orelse):
                     cond = self.expect(fn, test, env, PROP)
+                    guard = self.ok(fn, test, env) if self.ok_mode else None
                     if not _returns(body) and not _returns(orelse):
-                        return self.merge(fn, s, cond, env, rest, wrap, end)
+                        return _guard(guard, self.merge(fn, s, cond, env, rest, wrap, end))
                     if rest:
                         exits = (self.exits(fn, body, env), self.exits(fn, orelse, env))
                         if all(exits):
-                            return self.join(fn, s, cond, env, exits, rest, wrap, end)
+                            joined = self.join(fn, s, cond, env, exits, rest, wrap, end)
+                            return _guard(guard, joined)
                     # A branch that returns never reaches `rest`; at most one
                     # branch continues with it.
                     yes = self.block(fn, body + rest, env, wrap, end)
                     no = self.block(fn, orelse + rest, env, wrap, end)
-                    return f"(if {cond} then {yes} else {no})"
+                    return _guard(guard, f"(if {cond} then {yes} else {no})")
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
-                    return self.bind(fn, name, self.expr(fn, value, env), env, rest, wrap, end)
+                    guard = self.ok(fn, value, env) if self.ok_mode else None
+                    value = self.expr(fn, value, env)
+                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
                 case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
                     value is not None
                 ):
                     typ = _type(ann)
                     if typ is None:
                         raise self.fail(fn, s, "annotate locals as `int` or `bool`")
+                    guard = self.ok(fn, value, env) if self.ok_mode else None
                     value = (self.expect(fn, value, env, typ), typ)
-                    return self.bind(fn, name, value, env, rest, wrap, end)
+                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
                 case ast.AugAssign(target=ast.Name(id=name), op=op, value=value):
                     target = ast.copy_location(ast.Name(name, ast.Load()), s)
                     update = ast.copy_location(ast.BinOp(target, op, value), s)
-                    return self.bind(fn, name, self.expr(fn, update, env), env, rest, wrap, end)
+                    guard = self.ok(fn, update, env) if self.ok_mode else None
+                    value = self.expr(fn, update, env)
+                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
                 case ast.Pass():
                     pass
                 case ast.For() | ast.While():
@@ -410,7 +508,13 @@ class _Translator:
             }
         )
         decl, (test, _) = self.let("if", cond, PROP)
-        decls, env = [decl], dict(env)
+        decls, env = [], dict(env)
+        branches_ok = None
+        if self.ok_mode:
+            # Whether the branch taken raises, before the values it leaves.
+            yes = self.block(fn, node.body, env, str, lambda _: "true")
+            no = self.block(fn, node.orelse, env, str, lambda _: "true")
+            branches_ok = f"(if {test} then {yes} else {no})"
         for name in changed:
             yes = self.value_after(fn, node.body, env, name)
             no = self.value_after(fn, node.orelse, env, name)
@@ -420,9 +524,14 @@ class _Translator:
             if len(yes[1] | no[1]) != 1:
                 raise self.fail(fn, node, f"`{name}` is an int on one path, a bool on another")
             (typ,) = yes[1]
-            decl, env[name] = self.let(name, f"(if {test} then {yes[0]} else {no[0]})", typ)
-            decls.append(decl)
-        return f"({' '.join(decls)} {self.block(fn, rest, env, wrap, end)})"
+            let, env[name] = self.let(name, f"(if {test} then {yes[0]} else {no[0]})", typ)
+            decls.append(let)
+        rest_term = self.block(fn, rest, env, wrap, end)
+        if branches_ok is None:
+            return f"({' '.join([decl, *decls])} {rest_term})"
+        if decls:
+            rest_term = f"({' '.join(decls)} {rest_term})"
+        return f"({decl} ({branches_ok} && {rest_term}))"
 
     def exits(self, fn: _Function, stmts: list[ast.stmt], env: _Env) -> list[_Env]:
         """The environments on each path through `stmts` that falls off the end."""
@@ -432,7 +541,8 @@ class _Translator:
             found.append(after)
             return "_"
 
-        self.block(fn, stmts, env, str, end)
+        with self.mode(ok=False):
+            self.block(fn, stmts, env, str, end)
         return found
 
     def join(
@@ -498,7 +608,8 @@ class _Translator:
             return code
 
         try:
-            code = self.block(fn, stmts, env, str, end)
+            with self.mode(ok=False):
+                code = self.block(fn, stmts, env, str, end)
         except _Unbound:
             return None
         return code, types_seen
@@ -509,6 +620,63 @@ class _Translator:
             want = "an int" if typ == INT else "a bool"
             raise self.fail(fn, node, f"expected {want}")
         return code
+
+    def ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
+        """When evaluating `node` raises no exception, as a Lean Prop; None
+        when it never raises. Follows Python's evaluation order and
+        short-circuiting: `b` in `a and b` is evaluated only if `a` holds."""
+        match node:
+            case ast.UnaryOp(operand=a):
+                return self.ok(fn, a, env)
+            case ast.BinOp(left=l, right=r) if _partial_op(node):
+                divisor = self.expect(fn, r, env, INT)
+                return _conj(self.ok(fn, l, env), self.ok(fn, r, env), f"({divisor} ≠ 0)")
+            case ast.BinOp(left=l, right=r):
+                return _conj(self.ok(fn, l, env), self.ok(fn, r, env))
+            case ast.BoolOp(op=op, values=values):
+                acc = self.ok(fn, values[-1], env)
+                for v in reversed(values[:-1]):
+                    if acc is not None:
+                        p = self.expect(fn, v, env, PROP)
+                        acc = f"({p} → {acc})" if isinstance(op, ast.And) else f"(¬{p} → {acc})"
+                    acc = _conj(self.ok(fn, v, env), acc)
+                return acc
+            case ast.Compare(left=left, ops=ops, comparators=comparators):
+                # `a < b < c` evaluates `c` only if `a < b` holds.
+                values = [left, *comparators]
+                acc = None
+                for i in range(len(ops), 0, -1):
+                    if acc is not None:
+                        a = self.expect(fn, values[i - 1], env, INT)
+                        b = self.expect(fn, values[i], env, INT)
+                        acc = f"(({a} {_COMPARE[type(ops[i - 1])]} {b}) → {acc})"
+                    acc = _conj(self.ok(fn, values[i], env), acc)
+                return _conj(self.ok(fn, left, env), acc)
+            case ast.IfExp(test=test, body=body, orelse=orelse):
+                yes, no = self.ok(fn, body, env), self.ok(fn, orelse, env)
+                branch = None
+                if yes is not None or no is not None:
+                    cond = self.expect(fn, test, env, PROP)
+                    branch = f"(if {cond} then {yes or 'True'} else {no or 'True'})"
+                return _conj(self.ok(fn, test, env), branch)
+            case ast.Call(func=ast.Name(id=name), args=args):
+                # Every argument is evaluated, `implies`'s included.
+                parts = [self.ok(fn, a, env) for a in args]
+                callee = self.resolve(fn, node, name)
+                if isinstance(callee, types.FunctionType) and callee is not implies:
+                    f = self.function(callee)
+                    if self.partial(f):
+                        self.expr(fn, node, env)  # defines `f` and `«f'ok»`
+                        codes = [
+                            self.expect(fn, a, env, INT)
+                            if t == INT
+                            else f"(decide {self.expect(fn, a, env, PROP)})"
+                            for a, (_, t) in zip(args, f.params)
+                        ]
+                        call = " ".join([lean_name(f"{f.name}'ok"), *codes])
+                        parts.append(f"(({call}) = true)")
+                return _conj(*parts)
+        return None
 
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
         match node:
@@ -546,8 +714,12 @@ class _Translator:
                 # Euclidean `/` and `%` agree. For others they differ, or Python raises.
                 sym = "/" if isinstance(op, ast.FloorDiv) else "%"
                 return f"({self.expect(fn, l, env, INT)} {sym} ({k} : Int))", INT
-            case ast.BinOp(op=ast.FloorDiv() | ast.Mod()):
-                raise self.fail(fn, node, "the divisor must be a positive integer literal")
+            case ast.BinOp(left=l, op=ast.FloorDiv() | ast.Mod() as op, right=r):
+                # Python floors; `Int.fdiv`/`Int.fmod` floor too. Python raises on
+                # a zero divisor, which `ok` makes the proof rule out.
+                lhs, rhs = self.expect(fn, l, env, INT), self.expect(fn, r, env, INT)
+                name = "Int.fdiv" if isinstance(op, ast.FloorDiv) else "Int.fmod"
+                return f"({name} {lhs} {rhs})", INT
             case ast.BinOp(op=ast.Div()):
                 raise self.fail(fn, node, "`/` produces a float; use `//`")
             case ast.BoolOp(op=op, values=values):
@@ -726,10 +898,15 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     if thm.returns != PROP:
         raise Unsupported(f"{thm.origin}: a theorem must return `bool`")
     statement = tr.translate(thm, _param_env(thm.params))
+    if tr.partial(thm):
+        # The theorem also claims that evaluating it raises nothing.
+        with tr.mode(ok=True):
+            ok = tr.translate(thm, _param_env(thm.params))
+        statement = f"(({ok}) = true ∧ {statement})"
     if not tr.called_target:
         raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
 
-    defs = [lean_name(f.__name__) for f in tr.defs]
+    defs = tr.def_names
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
     head = f"theorem {lean_name(thm.name)} :"

@@ -49,6 +49,11 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
   `tests/test_prove.py`, proved by `decide`, and a production in `tests/test_fuzz.py`'s
   `Generator`, so Lean and Python must agree on it. After changing the translator, run
   the fuzz test with several other `SEED`s locally.
+- A construct that can raise in Python (today `//` and `%` by a non-positive-literal) must
+  say when it raises in `_Translator.ok` and count in `_partial_op`/`partial`, so the
+  function gets an `«f'ok»` def and theorems must prove they raise nothing. Follow Python's
+  evaluation order and short-circuiting. The fuzz test checks raising inputs against
+  `«f'ok»`.
 - Every Lean term has an explicit type: integer literals are emitted as `(n : Int)`.
   Untyped, an all-literal subterm such as `3 - 5 = 0` elaborates as `Nat`, where it is true.
 - A proof is accepted only with exit 0, no errors, and axioms within `STANDARD_AXIOMS`.
