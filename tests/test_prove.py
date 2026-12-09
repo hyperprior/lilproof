@@ -1,3 +1,4 @@
+import inspect
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, NamedTuple
@@ -12,6 +13,7 @@ from lilproof import (
     LeanNotFound,
     PreconditionError,
     ProofError,
+    _prove,
     check,
     implies,
     prove,
@@ -727,6 +729,27 @@ def test_requires():
     # So does a proof of the checked function itself, though the body never raises.
     with pytest.raises(ProofError, match="raises PreconditionError"):
         check(prove(subtotal_doubled_is_even)(subtotal), subtotal_doubled_is_even)
+
+
+def is_even(x: int) -> bool:
+    return x % 2 == 0
+
+
+@theorem
+def halving_never_overshoots(x: int) -> bool:
+    return halve(x) * 2 <= x  # true of `//`, but odd `x` raises PreconditionError
+
+
+@requires(is_even)
+@prove(halving_never_overshoots)  # registers the raw function; the module binds the wrapper
+def halve(x: int) -> int:
+    return x // 2
+
+
+def test_requires_above_prove_keeps_the_precondition():
+    proof = _prove.Proof(inspect.unwrap(halve), halving_never_overshoots, None)
+    with pytest.raises(ProofError, match=r"halving_never_overshoots\(x=.*\) raises Precondition"):
+        _prove.run(proof, frozen=False)
 
 
 LIMIT: Final = 10

@@ -1,0 +1,47 @@
+[project]
+name = "lilproof-cli"
+dynamic = ["version"]
+description = "The lilproof command: prove Python functions in Lean 4 at build time; guide and examples for agents"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+# The release workflow pins `lilproof` to this release's version.
+dependencies = [
+    "lilproof",
+    "typer>=0.29.1",
+]
+authors = [{ name = "hyperprior" }]
+keywords = ["lean", "lean4", "proof", "verification", "formal-methods", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Repository = "https://github.com/hyperprior/lilproof"
+
+[project.scripts]
+lilproof = "lilproof_cli:app"
+lilproof-cli = "lilproof_cli:app" # so `uvx lilproof-cli guide` works
+
+[tool.uv.sources]
+lilproof = { workspace = true }
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+raw-options = { root = ".." } # the repository's v* tags, shared with lilproof
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lilproof_cli"]
+
+# The repository's examples ship in the wheel, for `lilproof guide examples`. Build the
+# wheel from the source tree (`uv build --package lilproof-cli --wheel`), not from an sdist.
+[tool.hatch.build.targets.wheel.force-include]
+"../examples" = "lilproof_cli/examples"

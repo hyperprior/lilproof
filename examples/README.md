@@ -1,13 +1,13 @@
 # Examples
 
-These ship with lilproof: `lilproof guide examples` lists them with a one-line summary, and
+These ship with the `lilproof` command (`lilproof-cli`): `lilproof guide examples` lists them with a one-line summary, and
 `lilproof guide examples NAME` prints one. In a checkout, `lilproof check` proves every
 example's theorems; running a file shows its failure demo, if it has one (`check()` called
 from Python):
 
 ```sh
-uv run lilproof check src/lilproof/examples
-uv run python src/lilproof/examples/false_theorem.py
+uv run lilproof check examples
+uv run python examples/false_theorem.py
 ```
 
 | File | Shows |
@@ -26,4 +26,4 @@ uv run python src/lilproof/examples/false_theorem.py
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so checking them needs no Lean.
-`lilproof check --frozen src/lilproof/examples` reruns them all in Lean.
+`lilproof check --frozen examples` reruns them all in Lean.

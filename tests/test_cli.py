@@ -4,9 +4,8 @@ import re
 from pathlib import Path
 
 from conftest import needs_lean
+from lilproof_cli import app
 from typer.testing import CliRunner
-
-from lilproof._cli import app
 
 TOOLCHAIN = (Path(__file__).parent.parent / "lean-toolchain").read_text()
 
@@ -62,13 +61,36 @@ def test_check_reports_modules_that_cannot_be_imported(tmp_path):
     assert f"cannot import {path}" in result.stderr
 
 
+@needs_lean
+def test_check_finds_claims_made_under_another_name(tmp_path):
+    source = (
+        "from lilproof import prove as certify, theorem\n\n\n"
+        "@theorem\ndef non_negative(x: int) -> bool:\n    return square(x) >= 0\n\n\n"
+        "@certify (non_negative)\ndef square(x: int) -> int:\n    return x * x\n"
+    )
+    module(tmp_path, "aliased_claim", source)
+    result = lilproof("check", str(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    assert "lilproof: 1 proved, 0 failed" in result.stderr
+
+
+def test_check_refuses_two_files_with_one_module_name(tmp_path):
+    for directory in ("a", "b"):
+        (tmp_path / directory).mkdir()
+        module(tmp_path / directory, "same_name", "import lilproof\n")
+    result = lilproof("check", str(tmp_path))
+    assert result.exit_code == 1
+    assert f"cannot import {(tmp_path / 'b' / 'same_name.py')}" in result.stderr
+    assert "rename one of them" in result.stderr
+
+
 def test_frozen_and_prune_are_exclusive():
     result = lilproof("check", "--frozen", "--prune")
     assert result.exit_code == 2
     assert "cannot be combined" in result.output
 
 
-EXAMPLES = Path(__file__).parent.parent / "src" / "lilproof" / "examples"
+EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
 def test_guide_examples_lists_every_example_with_its_first_sentence():

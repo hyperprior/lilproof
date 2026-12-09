@@ -442,13 +442,28 @@ def _counterexample(
 
 
 def _bind(theorem: types.FunctionType, func: types.FunctionType) -> types.FunctionType:
-    """`theorem`, with the not-yet-bound name of `func` pointing at `func`."""
-    name = func.__name__
+    """`theorem`, with the name of `func` pointing at `func` where it is not bound to
+    it yet. A binding to `func` wrapped (by `@requires`) is kept: calls go through it,
+    as they do at runtime."""
+    name, target = func.__name__, inspect.unwrap(func)
+
+    def binds(cell_or_globals: object) -> bool:
+        try:
+            value = (
+                cell_or_globals.cell_contents
+                if isinstance(cell_or_globals, types.CellType)
+                else cell_or_globals[name]
+            )
+        except (ValueError, KeyError):  # an empty cell, or not bound yet
+            return False
+        return inspect.unwrap(value) is target
+
     closure = theorem.__closure__
     if name in theorem.__code__.co_freevars:
-        cells = list(closure)
-        cells[theorem.__code__.co_freevars.index(name)] = types.CellType(func)
-        closure = tuple(cells)
-    return types.FunctionType(
-        theorem.__code__, {**theorem.__globals__, name: func}, theorem.__name__, None, closure
-    )
+        i = theorem.__code__.co_freevars.index(name)
+        if not binds(closure[i]):
+            closure = (*closure[:i], types.CellType(func), *closure[i + 1 :])
+    namespace = theorem.__globals__
+    if not binds(namespace):
+        namespace = {**namespace, name: func}
+    return types.FunctionType(theorem.__code__, namespace, theorem.__name__, None, closure)

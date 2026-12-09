@@ -7,7 +7,7 @@ from conftest import needs_lean
 
 import lilproof._lean
 from lilproof import LeanNotFound, ProofError, _prove, check, implies, prove, theorem
-from lilproof._cli import prove_all
+from lilproof._check import prove_all
 from lilproof._translate import translate
 
 

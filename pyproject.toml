@@ -5,9 +5,7 @@ description = "Prove properties of Python functions in Lean 4"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = [
-    "typer>=0.29.1",
-]
+dependencies = []
 authors = [{ name = "hyperprior" }]
 keywords = ["lean", "lean4", "proof", "verification", "formal-methods"]
 classifiers = [
@@ -20,14 +18,19 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/hyperprior/lilproof"
 
-[project.scripts]
-lilproof = "lilproof._cli:app"
-
 [dependency-groups]
 dev = [
+    "lilproof-cli", # the `lilproof` command, from cli/
     "pytest>=8",
     "ruff>=0.17",
 ]
+
+# cli/ is the `lilproof-cli` distribution: the command, the guide and the examples.
+[tool.uv.workspace]
+members = ["cli"]
+
+[tool.uv.sources]
+lilproof-cli = { workspace = true }
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
@@ -37,7 +40,7 @@ build-backend = "hatchling.build"
 source = "vcs" # the latest v* tag; CI tags every push to main
 
 [tool.hatch.build.targets.sdist]
-exclude = ["*.png"]
+only-include = ["src/lilproof", "README.md", "LICENSE"] # the library alone
 
 [tool.ruff]
 line-length = 100

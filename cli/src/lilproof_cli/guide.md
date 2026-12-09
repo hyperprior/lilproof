@@ -40,7 +40,8 @@ Start from the closest one to your domain.
 2. Write each property as a `@theorem`: annotated positional parameters, returns `bool`,
    calls the function. It claims "returns True for every argument of these types".
 3. Stack `@prove(theorem)` on the function, one per theorem.
-4. Run `lilproof check` (paths default to `.`; it imports every module that uses `@prove`).
+4. Run `lilproof check` (from `lilproof-cli`: `uvx lilproof-cli check`; paths default to
+   `.`; it imports every module that imports lilproof).
    Read the outcome (see "Reading failures"). Fix the code, the theorem, or help the proof.
 5. Commit the `.lilproof/` directory next to the module: it records each proof, so later
    checks reuse it without Lean. In CI run `lilproof check --frozen` (reruns every proof in

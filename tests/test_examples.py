@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import needs_lean
 
-EXAMPLES = sorted((Path(__file__).parent.parent / "src" / "lilproof" / "examples").glob("*.py"))
+EXAMPLES = sorted((Path(__file__).parent.parent / "examples").glob("*.py"))
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -22,7 +22,7 @@ def run(*args: str) -> subprocess.CompletedProcess:
 @needs_lean
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.stem)
 def test_example(example):
-    r = run("-m", "lilproof", "check", "--frozen", str(example))
+    r = run("-m", "lilproof_cli", "check", "--frozen", str(example))
     assert r.returncode == 0, r.stderr
     assert "records no proof used" not in r.stderr
 

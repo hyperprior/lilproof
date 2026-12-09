@@ -53,7 +53,7 @@ function it is about, and the generated Lean. The default proof is `grind` told 
 every translated function, with lemmas about the signs of products and squares (so
 `x * x >= 0` needs no help); for a theorem about lists it also tries induction on each list.
 `tactic=` replaces it
-([`custom_tactic.py`](https://github.com/hyperprior/lilproof/blob/main/src/lilproof/examples/custom_tactic.py)
+([`custom_tactic.py`](https://github.com/hyperprior/lilproof/blob/main/examples/custom_tactic.py)
 gives `grind` a hint):
 
 ```python
@@ -66,15 +66,16 @@ A proof that uses `sorry`, `native_decide` or any axiom beyond Lean's standard t
 ## Install
 
 ```sh
-uv add lilproof
-# or
-pip install lilproof
+uv add lilproof              # the library: @theorem, @prove, @requires; no dependencies
+uv tool install lilproof-cli # the `lilproof` command (or run it with `uvx lilproof-cli ...`)
 ```
 
-Coding agents: `lilproof guide` (or `uvx lilproof guide`) prints a self-contained guide to
-writing theorems, the supported subset, and reading failures; `lilproof guide examples`
-lists runnable examples by domain (data cleaning, orders, ratios, ML preprocessing, ...)
-and `lilproof guide examples NAME` prints one.
+`pip install lilproof lilproof-cli` works too. The command runs the proofs (`lilproof check`)
+and teaches: `lilproof guide` prints a self-contained guide for coding agents to writing
+theorems, the supported subset, and reading failures; `lilproof guide examples` lists
+runnable examples by domain (data cleaning, orders, ratios, ML preprocessing, ...) and
+`lilproof guide examples NAME` prints one. Without the command, `lilproof.check_paths(paths)`
+does what `lilproof check` does.
 
 Proving needs [Lean 4](https://lean-lang.org/install/) (`elan` installs it). lilproof uses
 `$LILPROOF_LEAN`, then `lean` on `PATH`, then `~/.elan/bin/lean`. Lean runs in the directory
@@ -162,7 +163,7 @@ decorates. Stack `@prove` to prove several theorems.
 
 `lilproof.to_lean(func, theorem)` returns the Lean without running it, as one file with
 the header inlined.
-[`src/lilproof/examples/`](https://github.com/hyperprior/lilproof/tree/main/src/lilproof/examples) has runnable
+[`examples/`](https://github.com/hyperprior/lilproof/tree/main/examples) has runnable
 examples of each feature.
 
 ### Loops

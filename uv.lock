@@ -6,6 +6,12 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
+[manifest]
+members = [
+    "lilproof",
+    "lilproof-cli",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.6"
@@ -72,24 +78,36 @@ wheels = [
 [[package]]
 name = "lilproof"
 source = { editable = "." }
-dependencies = [
-    { name = "typer", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "typer", version = "0.29.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
 
 [package.dev-dependencies]
 dev = [
+    { name = "lilproof-cli" },
     { name = "pytest" },
     { name = "ruff" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "typer", specifier = ">=0.29.1" }]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "lilproof-cli", editable = "cli" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.17" },
+]
+
+[[package]]
+name = "lilproof-cli"
+source = { editable = "cli" }
+dependencies = [
+    { name = "lilproof" },
+    { name = "typer", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "typer", version = "0.29.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "lilproof", editable = "." },
+    { name = "typer", specifier = ">=0.29.1" },
 ]
 
 [[package]]
