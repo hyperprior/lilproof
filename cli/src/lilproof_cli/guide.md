@@ -71,7 +71,8 @@ Start from the closest one to your domain.
 ## The subset that translates
 
 Types: `int`, `bool`, `Fraction`, `str`, `int | None`, `list[T]`, fixed-size
-`tuple[A, B, ...]`, and frozen `@dataclass` / `NamedTuple` records that only declare fields.
+`tuple[A, B, ...]`, frozen `@dataclass` / `NamedTuple` records that only declare fields, and
+pydantic models (below).
 
 Constructs:
 - arithmetic `+ - *`, `**` by a non-negative literal, `//` and `%` (floor, like Python),
@@ -95,10 +96,36 @@ constructors), truthiness of ints and lists (`if xs:`; write `len(xs) > 0`), `up
 argument-free `strip()`/`split()`, dicts and sets, I/O, other decorators between `@prove`
 and `def`. Rewrite into the subset rather than working around the check.
 
+### pydantic models
+
+A `BaseModel` with `model_config = ConfigDict(frozen=True, strict=True)` and only field
+declarations is a record whose constraints every proof may assume: a theorem taking a model
+(or a list of them, or a record holding one) gets them as hypotheses, without restating them.
+Building one (`Reading(value=v, unit="C")`, keywords only) raises `ValidationError` unless
+they hold, so a theorem must show they do, or fails with a counterexample.
+
+```python
+class Reading(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    value: int = Field(ge=0, le=100)
+    unit: Literal["C", "F"]
+```
+
+Fields: `int`, `bool`, `str`, `Fraction`, `int | None`, a `Literal` of strs or of ints, lists
+of those, other models. Constraints: `ge`/`gt`/`le`/`lt` (an int, or a Fraction on a Fraction
+field), `min_length`/`max_length` (str or list), `Literal` values; `Annotated[int,
+Field(...)]` works too. Rejected: validators, defaults, aliases, other `Field` constraints
+(`multiple_of`, `pattern`), and any other config (`str_to_lower` changes values). Strict
+mode means a `Fraction` field takes no int: build it with `Fraction(...)`.
+
+Trusted, not checked: instances made without validation (`model_construct()`,
+`model_copy(update=...)`) must satisfy the constraints too.
+
 ## Code that can raise
 
 `x // y` and `x % y` with `y == 0`, out-of-range indexing, `min`/`max` of an empty list,
-`xs.index(x)` for an absent `x`, `s.split("")`, arithmetic on `None`, and a `@requires`
+`xs.index(x)` for an absent `x`, `s.split("")`, arithmetic on `None`, building a pydantic model
+whose constraints fail (`ValidationError`), and a `@requires`
 predicate that fails all raise in Python. A theorem whose evaluation can raise also claims it
 never does, so a theorem that raises on some input is false:
 

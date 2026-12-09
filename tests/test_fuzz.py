@@ -56,6 +56,7 @@ class Generator:
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
         kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple", "fraction"]
         kinds.append("method")
+        kinds.append("model")
         kinds.append("str")
         if self.int_helpers:
             kinds.append("call")
@@ -105,6 +106,10 @@ class Generator:
             case "field":
                 row = self.row_expr(names, depth - 1)
                 return f"{row}.a" if r.random() < 0.6 else f"({row}.b + 0)"
+            case "model":  # pydantic's ValidationError unless -3 <= v <= 5 and tag is "a" or "é"
+                tag = self.str_expr(names, depth - 1)
+                score = f"Score(tag={tag}, v={sub()})"
+                return f"{score}.v" if r.random() < 0.6 else f"len({score}.tag)"
             case "tuple":
                 if r.random() < 0.5:
                     return f"({sub()}, {sub()})[{r.randint(-2, 1)}]"
@@ -504,10 +509,13 @@ def _module(tmp_path, rng: random.Random):
         helpers[returns].append(name)
     source = (
         "from dataclasses import dataclass\nfrom fractions import Fraction\n"
-        "from typing import Final\n\n"
+        "from typing import Final, Literal\n\n"
+        "from pydantic import BaseModel, ConfigDict, Field\n\n"
         "from lilproof import implies, theorem\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
         "@dataclass(frozen=True)\nclass Row:\n    a: int\n    b: int | None\n    ok: bool\n\n\n"
+        "class Score(BaseModel):\n    model_config = ConfigDict(frozen=True, strict=True)\n"
+        '    v: int = Field(ge=-3, le=5)\n    tag: Literal["a", "é"]\n\n\n'
         + "\n\n\n".join(functions)
         + "\n"
     )

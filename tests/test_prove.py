@@ -1,12 +1,13 @@
 import inspect
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Final, NamedTuple
+from typing import Final, Literal, NamedTuple
 
 import loops
 import pytest
 from conftest import needs_lean
 from loops import positives_minus_count
+from pydantic import BaseModel, ConfigDict, Field
 
 import lilproof._lean
 from lilproof import (
@@ -173,6 +174,18 @@ def reversed_segment(s: Segment) -> Segment:
     return Segment(end=s.start, start=Pt(s.end.x, y=s.end.y))
 
 
+class Grade(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    score: int = Field(ge=0, le=10)
+    letter: Literal["A", "B"]
+    weight: Fraction = Field(gt=0)
+    notes: list[int] = Field(max_length=2)
+
+
+def regrade(g: Grade) -> Grade:
+    return Grade(score=10 - g.score, letter="B", weight=g.weight * 2, notes=g.notes[:1])
+
+
 def revenue(orders: list[Order]) -> int:
     return sum(o.quantity * o.unit_price for o in orders)
 
@@ -320,6 +333,9 @@ def facts() -> bool:
         and sorted_pair(3, 1) == (1, 3)
         and sorted_pair(3, 1)[-1] == 3
         and (1, None, True)[1] is None
+        and regrade(Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[1, 2])).score == 7
+        and regrade(Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[1, 2])).notes == [1]
+        and Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[]).letter == "A"
         and (1, None) != (1, 2)
         and (1, 2) == (1, 2)
         and (1, 2) != (1, 2, 3)
@@ -664,6 +680,61 @@ def bump_twice_adds_two(x: int) -> bool:
 
 def test_lemmas_share_helpers_and_may_be_called():
     check(prove(bump_twice_adds_two, using=[bump_twice_is_monotone])(bumped), bump_twice_adds_two)
+
+
+class Reading(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    value: int = Field(ge=0, le=100)
+    unit: Literal["C", "F"]
+
+
+def doubled(r: Reading) -> int:
+    return r.value * 2
+
+
+@theorem
+def doubled_readings_stay_in_range(r: Reading) -> bool:
+    return 0 <= doubled(r) <= 200  # needs ge=0 and le=100
+
+
+@theorem
+def doubled_readings_stay_below_200(r: Reading) -> bool:
+    return doubled(r) < 200  # false at value=100, the bound
+
+
+def readings_total(rs: list[Reading]) -> int:
+    return sum(r.value for r in rs)
+
+
+@theorem
+def readings_total_is_bounded(rs: list[Reading]) -> bool:
+    return 0 <= readings_total(rs) <= 100 * len(rs)
+
+
+def shifted(v: int) -> Reading:
+    return Reading(value=v - 10, unit="C")
+
+
+@theorem
+def shifted_readings_are_celsius(v: int) -> bool:
+    if not 10 <= v <= 110:
+        return True
+    return shifted(v).unit == "C"
+
+
+@theorem
+def shifting_never_fails(v: int) -> bool:
+    return shifted(v).unit == "C"  # ValidationError for v < 10
+
+
+def test_model_constraints_hold_for_inputs_and_are_checked_on_outputs():
+    check(prove(doubled_readings_stay_in_range)(doubled), doubled_readings_stay_in_range)
+    check(prove(readings_total_is_bounded)(readings_total), readings_total_is_bounded)
+    check(prove(shifted_readings_are_celsius)(shifted), shifted_readings_are_celsius)
+    with pytest.raises(ProofError, match=r"Reading\(value=100, unit='[CF]'\)\) returns False"):
+        check(prove(doubled_readings_stay_below_200)(doubled), doubled_readings_stay_below_200)
+    with pytest.raises(ProofError, match=r"shifting_never_fails\(v=0\) raises ValidationError"):
+        check(prove(shifting_never_fails)(shifted), shifting_never_fails)
 
 
 def test_recursion():
