@@ -112,10 +112,11 @@ of those, built from:
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
 | `min(xs)`, `max(xs)` | `List.min?`, `List.max?` |
 | `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
+| `for x in xs:` updating locals (no `break`, `continue`, `return`, or `else`) | `List.foldl` over a tuple of the locals it changes |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
-loosely: floats and `/`, loops, recursion, module-level variables not declared `Final`,
+loosely: floats and `/`, `while` loops, recursion, module-level variables not declared `Final`,
 keyword arguments, truthiness of ints, and decorators between `@prove` and `def`.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it

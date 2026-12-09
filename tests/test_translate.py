@@ -15,9 +15,26 @@ def true_div(x: int) -> int:
     return x / 2
 
 
-def loop(x: int) -> int:
+def while_loop(x: int) -> int:
+    while x > 0:
+        x -= 1
+    return x
+
+
+def loop_with_break(x: int) -> int:
+    total = 0
+    for i in range(x):
+        if i > 3:
+            break
+        total += i
+    return total
+
+
+def loop_with_else(x: int) -> int:
     for _ in range(3):
         x += 1
+    else:  # noqa: PLW0120 (exercises the rejection)
+        x = 0
     return x
 
 
@@ -89,7 +106,9 @@ TARGET = None
     ("func", "reason"),
     [
         (true_div, "float"),
-        (loop, "loops"),
+        (while_loop, "`while` loops"),
+        (loop_with_break, "`break`"),
+        (loop_with_else, "without `else`"),
         (recursive, "recursion"),
         (uses_global, "`Final` module constants"),
         (maybe_unassigned, "may be unassigned"),

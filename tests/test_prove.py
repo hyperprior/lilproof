@@ -134,6 +134,31 @@ def remainder(a: int, b: int) -> int:
     return a % b
 
 
+def update_then_read(a: int, flag: bool) -> int:
+    b = 0
+    if flag:
+        a += 1
+        b = a * 2  # reads the `a` this branch just updated
+    return b + a
+
+
+def triangle(n: int) -> int:
+    total = 0
+    for i in range(n + 1):
+        total += i
+    return total
+
+
+def positives_and_count(xs: list[int]) -> int:
+    total = 0
+    count = 0
+    for x in xs:
+        if x > 0:
+            total += x
+            count += 1
+    return total * 10 + count
+
+
 def facts() -> bool:
     return (
         floor_division(-7) == -4 + 2
@@ -171,6 +196,11 @@ def facts() -> bool:
         and any(x > 2 for x in [1, 2, 3])
         and not all(x > 2 for x in [1, 2, 3])
         and sum(x for x in [1, -2, 3] if x > 0) == 4
+        and update_then_read(1, True) == 6
+        and update_then_read(1, False) == 1
+        and triangle(4) == 10
+        and triangle(-2) == 0
+        and positives_and_count([3, -1, 2]) == 52
     )
 
 

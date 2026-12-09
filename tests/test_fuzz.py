@@ -182,7 +182,7 @@ class Generator:
         names = list(names)
         lines = []
         for _ in range(r.randint(0, 3)):
-            match r.choice(["assign", "augassign", "annassign", "if"]):
+            match r.choice(["assign", "augassign", "annassign", "if", "for"]):
                 case "assign":
                     name = r.choice(["a", "b", *names]) if level == 0 else r.choice(names)
                     lines.append(f"{name} = {self.int_expr(names, 2)}")
@@ -202,21 +202,36 @@ class Generator:
                     if r.random() < 0.5:
                         lines.append("else:")
                         lines += ["    " + s for s in self.branch(returns, names, level)]
+                case "for":
+                    # Locals the body changes are carried through a fold.
+                    lines.append(f"for v in {self.iterable(names, 1)}:")
+                    lines += ["    " + s for s in self.assignments([*names, "v"], names)]
         lines.append(f"return {self.expr(returns, names, 2)}")
         return lines
 
+    def assignments(self, readable: list[str], writable: list[str]) -> list[str]:
+        """One to three assignments; later ones may read what earlier ones wrote."""
+        r = self.rng
+        out = []
+        for _ in range(r.randint(1, 3)):
+            name = r.choice(writable)
+            if r.random() < 0.5:
+                out.append(f"{name} = {self.int_expr(readable, 2)}")
+            else:
+                out.append(f"{name} {r.choice(['+=', '-=', '*='])} {self.int_expr(readable, 1)}")
+        return out
+
     def branch(self, returns: str, names: list[str], level: int) -> list[str]:
         r = self.rng
-        name = r.choice(names)
-        fall_through = f"{name} = {self.int_expr(names, 2)}"
+        fall_through = self.assignments(names, names)
         match r.choice(["returns", "assigns", "both"]) if level < 2 else "assigns":
             case "returns":
                 return self.block(returns, names, level + 1)
             case "both":  # returns on one path, continues on the other
                 inner = [f"if {self.bool_expr(names, 1)}:"]
                 inner += ["    " + s for s in self.branch(returns, names, level + 1)]
-                return [*inner, f"    return {self.expr(returns, names, 1)}", fall_through]
-        return [fall_through]
+                return [*inner, f"    return {self.expr(returns, names, 1)}", *fall_through]
+        return fall_through
 
     def function(self, name: str, returns: str) -> str:
         body = self.block(returns, list(PARAMS))

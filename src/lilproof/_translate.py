@@ -322,6 +322,21 @@ def _guard(ok: str | None, term: str) -> str:
     return term if ok is None else f"(decide {ok} && {term})"
 
 
+def _tuple(parts: list[str]) -> str:
+    """A Lean value of `A × B × ...` (right-nested pairs); `()` for none."""
+    if not parts:
+        return "()"
+    return parts[0] if len(parts) == 1 else f"({', '.join(parts)})"
+
+
+def _project(state: str, i: int, n: int) -> str:
+    """Part `i` of an `n`-part tuple `state` built by `_tuple`."""
+    if n == 1:
+        return state
+    path = ".2" * i
+    return f"{state}{path}" if i == n - 1 else f"{state}{path}.1"
+
+
 class _Translator:
     def __init__(self, target: types.FunctionType):
         # `target` is being decorated, so its module-level name is not bound yet.
@@ -507,13 +522,93 @@ class _Translator:
                     return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
                 case ast.Pass():
                     pass
-                case ast.For() | ast.While():
-                    raise self.fail(fn, s, "loops are not supported")
+                case ast.For(target=ast.Name(id=name), iter=it, body=body, orelse=[]):
+                    return self.loop(fn, s, name, it, body, env, rest, wrap, end)
+                case ast.For():
+                    raise self.fail(fn, s, "only `for <name> in ...:` without `else` is supported")
+                case ast.While():
+                    raise self.fail(fn, s, "`while` loops are not supported")
                 case _:
                     raise self.fail(fn, s, "unsupported statement")
         if end is not None:
             return end(env)
         raise Unsupported(f"{fn.origin}: not every path returns a value")
+
+    def loop(
+        self,
+        fn: _Function,
+        node: ast.For,
+        name: str,
+        iterable: ast.expr,
+        body: list[ast.stmt],
+        env: _Env,
+        rest: list[ast.stmt],
+        wrap: Callable[[str], str],
+        end: Callable[[_Env], str] | None,
+    ) -> str:
+        """`for x in xs: <body>` as `List.foldl` over the locals the body changes
+        (a tuple of them), then the rest of the function. In ok mode the fold
+        also carries whether every iteration so far raised nothing."""
+        if _returns(body) or any(
+            isinstance(n, (ast.Break, ast.Continue)) for s in body for n in ast.walk(s)
+        ):
+            raise self.fail(fn, node, "`return`, `break` and `continue` in loops are not supported")
+        changed = {
+            n.id
+            for s in body
+            for n in ast.walk(s)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+        } - {name}
+        # Only locals bound before the loop are carried through it; one first
+        # assigned inside is unbound after it (the loop may not run), as is `x`.
+        carried = [(v, env[v][1]) for v in sorted(changed) if v in env]
+        if any(t == RANGE for _, t in carried):
+            raise self.fail(fn, node, "a range cannot be reassigned in a loop")
+        items = self.items(fn, iterable, env)
+        state_type = " × ".join(_LEAN_TYPES[t] for _, t in carried) or "Unit"
+        init = _tuple([_as_value(env[v][0], t) for v, t in carried])
+
+        def unpack(state: str, inner: _Env) -> str:
+            """`let`s binding each carried local to its part of `state`."""
+            lets = []
+            for i, (v, t) in enumerate(carried):
+                var = self.fresh(v)
+                lets.append(f"let {var} : {_LEAN_TYPES[t]} := {_project(state, i, len(carried))};")
+                inner[v] = _from_value(var, t)
+            return " ".join(lets)
+
+        def repack(after: _Env) -> str:
+            parts = []
+            for v, t in carried:
+                if v not in after or after[v][1] != t:
+                    raise self.fail(fn, node, f"`{v}` must keep its type through the loop")
+                parts.append(_as_value(after[v][0], t))
+            return _tuple(parts)
+
+        def step(ok: bool) -> str:
+            """The fold's function; with `ok`, the state is paired with a Bool."""
+            s, x = self.fresh("state"), self.fresh(name)
+            inner = {k: v for k, v in env.items() if k not in changed}
+            lets = unpack(f"{s}.1" if ok else s, inner)
+            inner[name] = (x, INT)
+            with self.mode(ok=False):
+                value = self.block(fn, body, inner, str, repack)
+            if ok:
+                body_ok = self.block(fn, body, inner, str, lambda _: "true")
+                value = f"({value}, {s}.2 && {body_ok})"
+            typ = f"({state_type}) × Bool" if ok else state_type
+            return f"(fun ({s} : {typ}) ({x} : Int) => {lets} {value})"
+
+        after = {k: v for k, v in env.items() if k not in changed and k != name}
+        if self.ok_mode:
+            ok_fold = f"(List.foldl {step(True)} ({init}, true) {items}).2"
+        fold = self.fresh("loop")
+        lets = unpack(fold, after)
+        term = f"(let {fold} : {state_type} := List.foldl {step(False)} {init} {items}; {lets} "
+        term += f"{self.block(fn, rest, after, wrap, end)})"
+        if self.ok_mode:
+            term = _guard(self.ok(fn, iterable, env), f"({ok_fold} && {term})")
+        return term
 
     def bind(
         self,
@@ -550,16 +645,19 @@ class _Translator:
             }
         )
         decl, (test, _) = self.let("if", cond, PROP)
-        decls, env = [], dict(env)
+        # Every branch value is computed from the locals as they were before the
+        # `if`; `env` collects the merged ones for the code after it.
+        before, env = env, dict(env)
+        decls = []
         branches_ok = None
         if self.ok_mode:
             # Whether the branch taken raises, before the values it leaves.
-            yes = self.block(fn, node.body, env, str, lambda _: "true")
-            no = self.block(fn, node.orelse, env, str, lambda _: "true")
+            yes = self.block(fn, node.body, before, str, lambda _: "true")
+            no = self.block(fn, node.orelse, before, str, lambda _: "true")
             branches_ok = f"(if {test} then {yes} else {no})"
         for name in changed:
-            yes = self.value_after(fn, node.body, env, name)
-            no = self.value_after(fn, node.orelse, env, name)
+            yes = self.value_after(fn, node.body, before, name)
+            no = self.value_after(fn, node.orelse, before, name)
             if yes is None or no is None:
                 env.pop(name, None)  # assigned on one branch only: unbound after
                 continue
@@ -659,8 +757,8 @@ class _Translator:
     def expect(self, fn: _Function, node: ast.expr, env: _Env, typ: str) -> str:
         code, actual = self.expr(fn, node, env)
         if actual != typ:
-            want = "an int" if typ == INT else "a bool"
-            raise self.fail(fn, node, f"expected {want}")
+            want = {INT: "an int", PROP: "a bool"}.get(typ, f"a {_PYTHON[typ]}")
+            raise self.fail(fn, node, f"expected {want}, not a {_PYTHON[actual]}")
         return code
 
     def ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
