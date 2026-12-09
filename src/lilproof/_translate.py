@@ -266,6 +266,10 @@ grind_pattern «lilproof'rat_le_max» => x ∈ xs, xs.max?
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
 grind_pattern «lilproof'some_getD» => x.getD 0
+-- A loop with an invariant folds over `{{s // invariant}}`: its result satisfies it.
+theorem «lilproof'invariant» {{α : Type}} {{p : α → Prop}} (x : Subtype p) : p x.val :=
+  x.property
+grind_pattern «lilproof'invariant» => x.val
 -- A `Fraction` is a `Rat`; ints mixed in are cast. `grind`'s int and rational
 -- arithmetic are separate, so these relate an int's order and equalities to its
 -- cast's (against another cast or a numeral), and `Rat.floor` (`//`).
@@ -940,7 +944,15 @@ class _Translator:
     ) -> str:
         """`for x in xs: <body>` as `List.foldl` over the locals the body changes
         (a tuple of them), then the rest of the function. In ok mode the fold
-        also carries whether every iteration so far raised nothing."""
+        also carries whether every iteration so far raised nothing.
+
+        An `assert` ending the body is a loop invariant about those locals: the
+        state becomes a subtype `{s // invariant}`, so Lean proves (`grind`)
+        that it holds before the loop and after every iteration, and proofs
+        about the function can use it after the loop. Proved, it never fails."""
+        invariant = None
+        if body and isinstance(body[-1], ast.Assert):
+            invariant, body = body[-1].test, body[:-1]
         if _returns(body) or any(
             isinstance(n, (ast.Break, ast.Continue)) for s in body for n in ast.walk(s)
         ):
@@ -959,6 +971,16 @@ class _Translator:
         items, elem = self.items(fn, iterable, env)
         state_type = " × ".join(_lean_type(t) for _, t in carried) or "Unit"
         init = _tuple([_as_value(env[v][0], t) for v, t in carried])
+        subtype = None
+        if invariant is not None:
+            st = self.fresh("st")
+            inv_env = {k: v for k, v in env.items() if k not in changed}
+            for i, (v, t) in enumerate(carried):
+                inv_env[v] = _from_value(_project(st, i, len(carried)), t)
+            if self.ok(fn, invariant, inv_env) is not None:
+                raise self.fail(fn, invariant, "a loop invariant must not be able to raise")
+            cond = self.expect(fn, invariant, inv_env, PROP)
+            subtype = f"{{{st} : {state_type} // {cond}}}"
 
         def unpack(state: str, inner: _Env) -> str:
             """`let`s binding each carried local to its part of `state`."""
@@ -981,22 +1003,32 @@ class _Translator:
             """The fold's function; with `ok`, the state is paired with a Bool."""
             s, x = self.fresh("state"), self.fresh(name)
             inner = {k: v for k, v in env.items() if k not in changed}
-            lets = unpack(f"{s}.1" if ok else s, inner)
+            whole = f"{s}.1" if ok else f"{s}.val" if subtype else s
+            lets = unpack(whole, inner)
             inner[name] = (x, elem)
             with self.mode(ok=False):
                 value = self.block(fn, body, inner, str, repack)
             if ok:
                 body_ok = self.block(fn, body, inner, str, lambda _: "true")
                 value = f"({value}, {s}.2 && {body_ok})"
-            typ = f"({state_type}) × Bool" if ok else state_type
+                typ = f"({state_type}) × Bool"
+            elif subtype:
+                value = f"⟨{value}, by have := {s}.property; grind⟩"
+                typ = subtype
+            else:
+                typ = state_type
             return f"(fun ({s} : {typ}) ({x} : {_lean_type(elem)}) => {lets} {value})"
 
         after = {k: v for k, v in env.items() if k not in changed and k != name}
         if self.ok_mode:
             ok_fold = f"(List.foldl {step(True)} ({init}, true) {items}).2"
         fold = self.fresh("loop")
-        lets = unpack(fold, after)
-        term = f"(let {fold} : {state_type} := List.foldl {step(False)} {init} {items}; {lets} "
+        lets = unpack(f"{fold}.val" if subtype else fold, after)
+        start = f"⟨{init}, by grind⟩" if subtype else init
+        term = (
+            f"(let {fold} : {subtype or state_type} := List.foldl {step(False)} {start} {items}; "
+        )
+        term += f"{lets} "
         term += f"{self.block(fn, rest, after, wrap, end)})"
         if self.ok_mode:
             term = _guard(self.ok(fn, iterable, env), f"({ok_fold} && {term})")

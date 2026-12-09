@@ -2,8 +2,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, NamedTuple
 
+import loops
 import pytest
 from conftest import needs_lean
+from loops import positives_minus_count
 
 import lilproof._lean
 from lilproof import LeanNotFound, PreconditionError, ProofError, implies, prove, requires
@@ -338,6 +340,8 @@ def facts() -> bool:
         and [3, 1, 3].count(3) == 2
         and [None, 1].index(1) == 1
         and [Pt(1, 2), Pt(0, 0)].index(Pt(0, 0)) == 1
+        and positives_minus_count([3, -1, 2]) == 3
+        and positives_minus_count([]) == 0
     )
 
 
@@ -406,6 +410,12 @@ def positives_total_is_non_negative(xs: list[int]) -> bool:
 
 def test_facts_that_need_induction_prove_by_default():
     prove(positives_total_is_non_negative)(positives_total)
+
+
+def test_loop_invariants():
+    prove(loops.positives_minus_count_is_non_negative)(loops.positives_minus_count)
+    with pytest.raises(ProofError, match="raises AssertionError"):
+        prove(loops.running_total_is_non_negative)(loops.running_total)
 
 
 def filled_age_is_never_negative(age: int | None) -> bool:

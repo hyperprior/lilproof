@@ -376,7 +376,7 @@ def _counterexample(
         args = tuple(_fresh(a, t) for a, (_, t) in zip(args, program.params))
         try:
             holds = runnable(*args)
-        except (ZeroDivisionError, IndexError, ValueError, TypeError) as e:
+        except (ZeroDivisionError, IndexError, ValueError, TypeError, AssertionError) as e:
             return dict(zip(names, args)), f"raises {type(e).__name__}"
         except Exception:  # noqa: BLE001
             # The translated subset raises nothing else, so this is an

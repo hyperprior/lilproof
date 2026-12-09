@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, NamedTuple
 
+import loops
 import pytest
 
 from lilproof import Unsupported, requires, to_lean
@@ -261,6 +262,19 @@ def test_rejects(func, reason, monkeypatch):
     with pytest.raises(Unsupported, match=reason) as e:
         to_lean(func, one_arg)
     assert __file__ in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("func", "theorem", "reason"),
+    [
+        (loops.raising_invariant, loops.calls_raising_invariant, "invariant must not be able"),
+        (loops.stray_assert, loops.calls_stray_assert, "unsupported statement"),
+    ],
+)
+def test_rejects_asserts(func, theorem, reason):
+    with pytest.raises(Unsupported, match=reason) as e:
+        to_lean(func, theorem)
+    assert loops.__file__ in str(e.value)
 
 
 def test_rejects_source_edited_after_import(tmp_path, monkeypatch):

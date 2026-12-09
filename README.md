@@ -118,6 +118,7 @@ of those, built from:
 | `xs.index(x)` (raises `ValueError` when absent), `xs.count(x)` | `List.idxOf`, `List.count` |
 | `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
 | `for x in xs:` updating locals (no `break`, `continue`, `return`, or `else`) | `List.foldl` over a tuple of the locals it changes |
+| `assert` ending a loop body: a loop invariant | the fold's state is `{s // invariant}`, proved before the loop and after each iteration |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
@@ -133,6 +134,30 @@ decorates. Stack `@prove` to prove several theorems.
 `lilproof.to_lean(func, theorem)` returns the Lean without running it.
 [`examples/`](https://github.com/hyperprior/lilproof/tree/main/examples) has runnable
 examples of each feature.
+
+### Loops
+
+Lean computes the same values as a loop, but a property of its result usually needs an
+induction over the items that also tracks the locals, which `grind` cannot find alone. State
+what holds after every iteration with an `assert` at the end of the body; lilproof proves it
+(so it never fails) and proofs can use it after the loop:
+
+```python
+def positives_minus_count(xs: list[int]) -> int:
+    total = 0
+    count = 0
+    for x in xs:
+        if x > 0:
+            total += x
+            count += 1
+        assert count <= total
+    return total - count  # proved >= 0 with the default tactic
+```
+
+The invariant may mention the locals the loop changes and anything bound before the loop,
+must not raise, and must hold before the first iteration too. (pytest rewrites `assert` in
+test modules, so a function with an invariant cannot live in one.) Comprehensions and
+`sum`/`all`/`any` over them often need no invariant.
 
 ### Code that can raise
 
