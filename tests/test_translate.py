@@ -212,6 +212,18 @@ def calls_checked(x: int) -> int:
     return checked(x)
 
 
+def str_case(x: int) -> int:
+    return len("Ab".upper()) + x
+
+
+def str_times(x: int) -> int:
+    return len("ab" * x)
+
+
+def surrogate(x: int) -> int:
+    return len("\ud800") + x
+
+
 # The theorems call `TARGET`, which each test points at the function under test.
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
@@ -250,6 +262,9 @@ TARGET = None
         (mixed_max, "ints and Fractions mixed"),
         (fraction_sum, "with a start"),
         (calls_checked, "must take checked's parameters"),
+        (str_case, "unsupported expression"),
+        (str_times, "expected an int, not a str"),
+        (surrogate, "lone surrogate"),
         (truthiness, "expected a bool"),
         (bool_arithmetic, "expected an int"),
         (negative_power, "non-negative integer literal"),

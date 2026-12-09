@@ -342,6 +342,19 @@ def facts() -> bool:
         and [Pt(1, 2), Pt(0, 0)].index(Pt(0, 0)) == 1
         and positives_minus_count([3, -1, 2]) == 3
         and positives_minus_count([]) == 0
+        and strip_prefix("SKU-12", "SKU-") == "12"
+        and strip_prefix("12", "SKU-") == "12"
+        and "ab" in "cabd"  # noqa: PLR0133 (facts compare constants by design)
+        and "" in ""  # noqa: PLR0133
+        and "x" not in "abc"  # noqa: PLR0133
+        and "abc" < "abd" < "b"  # noqa: PLR0133
+        and "é" != "e"  # noqa: PLR0133
+        and len("héllo") == 5
+        and "hello"[-1] == "o"
+        and "hello"[1:3] == "el"
+        and [c for c in "abc"] == ["a", "b", "c"]
+        and "abc".endswith("bc")
+        and ["a", "b"].index("b") == 1
     )
 
 
@@ -410,6 +423,30 @@ def positives_total_is_non_negative(xs: list[int]) -> bool:
 
 def test_facts_that_need_induction_prove_by_default():
     prove(positives_total_is_non_negative)(positives_total)
+
+
+def strip_prefix(code: str, prefix: str) -> str:
+    if code.startswith(prefix):
+        return code[len(prefix) :]
+    return code
+
+
+def never_longer(code: str, prefix: str) -> bool:
+    return len(strip_prefix(code, prefix)) <= len(code)
+
+
+def first_char(s: str) -> str:
+    return s[0]
+
+
+def first_char_is_one_char(s: str) -> bool:
+    return len(first_char(s)) == 1
+
+
+def test_strs():
+    prove(never_longer)(strip_prefix)
+    with pytest.raises(ProofError, match=r"first_char_is_one_char\(s=''\) raises IndexError"):
+        prove(first_char_is_one_char)(first_char)
 
 
 def test_loop_invariants():

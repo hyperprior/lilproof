@@ -112,6 +112,7 @@ of those, built from:
 | `list[int]`, `list[int \| None]`, lists of records or tuples; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
 | `tuple[int, bool, …]` (fixed size): `(a, b)`, `t[0]` (literal index), `a, b = …`, `==`, `x in (a, b)` | products `A × B`, projections |
 | `Fraction(a, b)`, `Fraction(a)`; `+ - * /`, `//`, `%`, `**`, comparisons, `abs`, `.numerator`, `.denominator`, with ints mixed in; `sum(xs, Fraction(0))` | `Rat`, ints cast into it |
+| `str`: literals, `+`, `==`, `<` (by code point), `len`, `s[i]`, `s[a:b]`, `a in s` (substring), `s.startswith(t)`, `s.endswith(t)`, `for c in s` | a `List Char` (code points) |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
 | `min(xs)`, `max(xs)` (of ints or Fractions) | `List.min?`, `List.max?` |
@@ -126,7 +127,10 @@ loosely: floats and `/` of ints, `while` loops, recursion, module-level variable
 `Final`, keyword arguments (except when building a record), truthiness of ints, and decorators
 between `@prove` and `def`. Where an int and a `Fraction` could be swapped for each other
 (`max(1, Fraction(1, 2))` returns the int; `sum` of no `Fraction`s is the int 0), lilproof
-rejects the code: an int there would divide as a float.
+rejects the code: an int there would divide as a float. Case mapping and whitespace
+stripping (`upper`, `lower`, `strip`) differ between Python's Unicode tables and Lean's, so
+they are not translated; a str is assumed to hold no lone surrogates (any str decoded from
+text), which have no Lean `Char`.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.

@@ -32,10 +32,11 @@ class _ListOf(str):
 
 def _list(elem: str | None) -> _ListOf | None:
     """`list[elem]`, for elements lilproof can hold in a list: ints, `int | None`s,
-    records and tuples. None for others (bools, nested lists)."""
-    if elem not in (INT, OPT, FRAC) and not isinstance(elem, (_Record, _TupleOf)):
+    Fractions, strs, records and tuples. None for others (bools, nested lists)."""
+    if elem not in (INT, OPT, FRAC, STR) and not isinstance(elem, (_Record, _TupleOf)):
         return None
-    typ = _ListOf(f"List {_lean_type(elem)}" if elem != OPT else f"List ({OPT})")
+    lean = _lean_type(elem)
+    typ = _ListOf(f"List ({lean})" if " " in lean else f"List {lean}")
     typ.elem = elem
     return typ
 
@@ -60,11 +61,28 @@ INT, PROP = "Int", "Prop"
 RANGE = "range"  # range(...): iterated like a list of ints, but no list operations
 OPT = "Option Int"  # int | None
 FRAC = "Rat"  # fractions.Fraction
+# A Python str is a sequence of code points: a list of Lean `Char`s (Unicode
+# scalar values; a str with a lone surrogate has no Lean counterpart).
+STR = "str"
 NAMESPACE = "LilProof"
 
-_TYPES = {"int": INT, "bool": PROP}
-_PYTHON = {INT: "int", PROP: "bool", RANGE: "range", OPT: "int | None", FRAC: "Fraction"}
-_LEAN_TYPES = {INT: "Int", PROP: "Bool", RANGE: "List Int", OPT: "Option Int", FRAC: "Rat"}
+_TYPES = {"int": INT, "bool": PROP, "str": STR}
+_PYTHON = {
+    INT: "int",
+    PROP: "bool",
+    RANGE: "range",
+    OPT: "int | None",
+    FRAC: "Fraction",
+    STR: "str",
+}
+_LEAN_TYPES = {
+    INT: "Int",
+    PROP: "Bool",
+    RANGE: "List Int",
+    OPT: "Option Int",
+    FRAC: "Rat",
+    STR: "List Char",
+}
 _NONE = "(none : Option Int)"
 
 
@@ -345,6 +363,11 @@ def «lilproof'drop» {{α : Type}} (xs : List α) (a : Int) : List α :=
   xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
+-- `a in b` for strs: `a` occurs in `b` (`"" in s` always holds).
+def «lilproof'infix» (a b : List Char) : Bool :=
+  match b with
+  | [] => a.isEmpty
+  | c :: t => a.isPrefixOf (c :: t) || «lilproof'infix» a t
 -- `xs[xs.index(x)] == x`, once `ok` has made sure `x in xs`.
 theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited α] (xs : List α)
     (x : α) : x ∈ xs → «lilproof'get» xs (Int.ofNat (List.idxOf x xs)) = x := by
@@ -494,8 +517,8 @@ def _runtime_type(t: object) -> str | None:
     """The type a runtime annotation (a record's field type) stands for."""
     if t is int or t is bool:
         return INT if t is int else PROP
-    if t is fractions.Fraction:
-        return FRAC
+    if t is fractions.Fraction or t is str:
+        return FRAC if t is fractions.Fraction else STR
     origin, args = typing.get_origin(t), typing.get_args(t)
     if origin is list and len(args) == 1:
         return _list(_runtime_type(args[0]))
@@ -583,6 +606,16 @@ class _Unbound(Exception):
 
 def _returns(stmts: list[ast.stmt]) -> bool:
     return any(isinstance(n, ast.Return) for s in stmts for n in ast.walk(s))
+
+
+def _str_literal(fn: _Function, node: ast.AST, s: str) -> str:
+    """A str literal as a Lean `List Char`: printable ASCII as `'c'`, the rest by code point."""
+    chars = []
+    for c in s:
+        if 0xD800 <= ord(c) <= 0xDFFF:
+            raise Unsupported(f"{_origin(fn.obj, node)}: a lone surrogate is not a Lean `Char`")
+        chars.append(f"'{c}'" if " " <= c <= "~" and c not in "'\\" else f"(Char.ofNat {ord(c)})")
+    return f"([{', '.join(chars)}] : List Char)"
 
 
 def _literal_int(node: ast.expr) -> int | None:
@@ -1308,8 +1341,10 @@ class _Translator:
                 return _conj(self.ok(fn, test, env), branch)
             case ast.Call(func=ast.Attribute(value=v, attr=method), args=[x]):
                 # `xs.index(x)` raises ValueError when `x` is not in `xs`.
-                xs, item = self.method_operands(fn, node, env)
-                absent = f"({item} ∈ {xs})" if method == "index" else None
+                absent = None
+                if method == "index":
+                    xs, item = self.method_operands(fn, node, env)
+                    absent = f"({item} ∈ {xs})"
                 return _conj(self.ok(fn, v, env), self.ok(fn, x, env), absent)
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords):
                 # Every argument is evaluated, `implies`'s included.
@@ -1405,6 +1440,9 @@ class _Translator:
         code, typ = self.expr(fn, node, env)
         if typ == RANGE:
             return code, INT
+        if typ == STR:  # each character is a str of length 1
+            c = self.fresh("c")
+            return f"(List.map (fun {c} => [{c}]) {code})", STR
         if not isinstance(typ, _ListOf):
             raise self.fail(fn, node, "only a list, a range or a generator can be iterated")
         return code, typ.elem
@@ -1437,6 +1475,11 @@ class _Translator:
         (lhs, ta), (rhs, tb) = a, b
         if isinstance(op, (ast.Is, ast.IsNot)) and _NONE in (lhs, rhs) and {ta, tb} == {OPT}:
             return f"{lhs} {'=' if isinstance(op, ast.Is) else '≠'} {rhs}"
+        if isinstance(op, (ast.In, ast.NotIn)) and ta == tb == STR:
+            # A substring test, not membership.
+            self.helpers.add("«lilproof'infix»")
+            test = f"(«lilproof'infix» {lhs} {rhs} = true)"
+            return test if isinstance(op, ast.In) else f"¬{test}"
         if isinstance(op, (ast.In, ast.NotIn)) and (tb == RANGE or isinstance(tb, _ListOf)):
             elem = INT if tb == RANGE else tb.elem
             if ta == INT and elem == OPT:
@@ -1472,6 +1515,9 @@ class _Translator:
             test = f"({' ∧ '.join(tests)})" if isinstance(op, ast.Eq) else f"¬({' ∧ '.join(tests)})"
             return f"(let {x} := {lhs}; let {y} := {rhs}; {test})"
         if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb and isinstance(ta, (_ListOf, _Record)):
+            return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        if type(op) in _COMPARE and ta == tb == STR:
+            # Equal, or ordered by code points from the first difference, as a list of `Char`s.
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
         if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb == PROP:
             return f"({lhs} ↔ {rhs})" if isinstance(op, ast.Eq) else f"¬({lhs} ↔ {rhs})"
@@ -1509,6 +1555,8 @@ class _Translator:
                 return f"({v} : Int)", INT
             case ast.Constant(value=None):
                 return _NONE, OPT
+            case ast.Constant(value=str() as s):
+                return _str_literal(fn, node, s), STR
             case ast.Name(id=name):
                 if name in env:
                     return env[name]
@@ -1523,7 +1571,7 @@ class _Translator:
                 return f"(¬{self.expect(fn, a, env, PROP)})", PROP
             case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
                 lhs, typ = self.expr(fn, l, env)  # once: operands nest
-                if isinstance(op, ast.Add) and isinstance(typ, _ListOf):
+                if isinstance(op, ast.Add) and (isinstance(typ, _ListOf) or typ == STR):
                     return f"({lhs} ++ {self.expect(fn, r, env, typ)})", typ
                 typ = self.numeric(fn, [l, r], env)
                 lhs, rhs = (self.number(fn, n, env, rat=typ == FRAC) for n in (l, r))
@@ -1595,8 +1643,8 @@ class _Translator:
             case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi, step=None)):
                 self.helpers.add("«lilproof'clamp»")
                 xs, typ = self.expr(fn, v, env)
-                if not isinstance(typ, _ListOf):
-                    raise self.fail(fn, node, "only a list can be sliced")
+                if not isinstance(typ, _ListOf) and typ != STR:
+                    raise self.fail(fn, node, "only a list or a str can be sliced")
                 start = "(0 : Int)" if lo is None else self.expect(fn, lo, env, INT)
                 if hi is None:
                     self.helpers.add("«lilproof'drop»")
@@ -1621,11 +1669,13 @@ class _Translator:
                 return _tuple([_as_value(c, t) for c, t in parts]), typ
             case ast.Subscript(value=v, slice=i):
                 xs, typ = self.expr(fn, v, env)
-                if typ != RANGE and not isinstance(typ, _ListOf):
-                    raise self.fail(fn, node, "only a list or a range can be indexed")
+                if typ != RANGE and typ != STR and not isinstance(typ, _ListOf):
+                    raise self.fail(fn, node, "only a list, a str or a range can be indexed")
                 self.helpers.update(("«lilproof'get»", "«lilproof'index»"))
-                elem = INT if typ == RANGE else typ.elem
-                return f"(«lilproof'get» {xs} {self.as_int(fn, i, env)})", elem
+                item = f"(«lilproof'get» {xs} {self.as_int(fn, i, env)})"
+                if typ == STR:
+                    return f"[{item}]", STR  # a str of one character
+                return item, INT if typ == RANGE else typ.elem
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 cond = self.expect(fn, test, env, PROP)
                 yes, typ = self.expr(fn, body, env)
@@ -1650,6 +1700,14 @@ class _Translator:
                 if attr not in fields:
                     raise self.fail(fn, node, "only a record's fields can be read")
                 return _from_value(f"({typ}.{lean_name(attr)} {code})", fields[attr])
+            case ast.Call(
+                func=ast.Attribute(value=v, attr="startswith" | "endswith" as method),
+                args=[x],
+                keywords=[],
+            ) if self.expr(fn, v, env)[1] == STR:
+                s, part = self.expr(fn, v, env)[0], self.expect(fn, x, env, STR)
+                test = "List.isPrefixOf" if method == "startswith" else "List.isSuffixOf"
+                return f"({test} {part} {s} = true)", PROP
             case ast.Call(func=ast.Attribute(attr=method), args=[_], keywords=[]) if method in (
                 "index",
                 "count",
@@ -1719,7 +1777,9 @@ class _Translator:
                 return f"(List.sum {source})", INT
             if isinstance(args[0], ast.GeneratorExp):
                 raise self.fail(fn, node, "a generator has no len()")
-            return f"(Int.ofNat (List.length {self.items(fn, args[0], env)[0]}))", INT
+            code, typ = self.expr(fn, args[0], env)
+            source = code if typ == STR else self.items(fn, args[0], env)[0]
+            return f"(Int.ofNat (List.length {source}))", INT
         if callee in (builtins.any, builtins.all) and len(args) == 1:
             if not isinstance(args[0], (ast.GeneratorExp, ast.ListComp)):
                 raise self.fail(fn, node, f"{name} needs a comprehension of bools")

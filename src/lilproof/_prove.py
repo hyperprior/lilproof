@@ -19,7 +19,19 @@ from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import FRAC, INT, LIST, OPT, PROP, Program, _ListOf, _Record, _TupleOf, translate
+from ._translate import (
+    FRAC,
+    INT,
+    LIST,
+    OPT,
+    PROP,
+    STR,
+    Program,
+    _ListOf,
+    _Record,
+    _TupleOf,
+    translate,
+)
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -277,7 +289,7 @@ def _failure(
     if found is not None:
         # Python itself shows the theorem is false; Lean's goal dump adds nothing.
         args, outcome = found
-        call = ", ".join(f"{k}={v}" for k, v in args.items())
+        call = ", ".join(f"{k}={v!r}" for k, v in args.items())
         message = f"{program.origin}: false: {theorem.__name__}({call}) {outcome}"
     elif result.errors:
         lines = [
@@ -312,6 +324,7 @@ _FRACTION_PROBES = tuple(
     fractions.Fraction(n, d)
     for n, d in ((0, 1), (1, 1), (-1, 1), (1, 2), (-1, 2), (3, 2), (-3, 2), (2, 1), (1, 3), (-7, 4))
 )
+_STR_PROBES = ("", "a", "b", "ab", "ba", "aa", "abc", " ", "A", "é")
 _SAMPLES = 24
 _BUDGET = 20_000
 
@@ -333,6 +346,7 @@ def _probes(typ: str) -> tuple[object, ...]:
         OPT: _OPTIONAL_PROBES,
         PROP: _BOOL_PROBES,
         FRAC: _FRACTION_PROBES,
+        STR: _STR_PROBES,
     }[typ]
 
 

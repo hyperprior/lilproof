@@ -26,6 +26,7 @@ MAYBE = "maybe"  # an int | None parameter
 ROW = "row"  # a Row (frozen dataclass) parameter
 ROWS = "rows"  # a list[Row] parameter
 FRAC = "q"  # a Fraction parameter
+STR = "s"  # a str parameter
 MAX_GROWTH = 20  # characters of Lean per character of Python (ok defs repeat values)
 
 
@@ -52,6 +53,7 @@ class Generator:
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
         kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple", "fraction"]
         kinds.append("method")
+        kinds.append("str")
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -101,6 +103,8 @@ class Generator:
                 return (
                     f"({sub()}, {self.optional(names, depth - 1)}, {self.bool_expr(names, 0)})[0]"
                 )
+            case "str":
+                return f"len({self.str_expr(names, depth - 1)})"
             case "method":  # `index` raises ValueError when absent
                 method = r.choice(["index", "count"])
                 return f"{self.list_expr(names, depth - 1)}.{method}({sub()})"
@@ -179,6 +183,7 @@ class Generator:
         kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq", "none", "row"]
         kinds.append("tuple")
         kinds.append("fraction")
+        kinds += ["str", "str"]
         if self.bool_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -212,6 +217,14 @@ class Generator:
                         f"({MAYBE} {r.choice(['==', '!='])} {self.int_expr(names, depth - 1)})",
                     ]
                 )
+            case "str":
+                a, b = self.str_expr(names, depth - 1), self.str_expr(names, depth - 1)
+                match r.choice(["compare", "in", "affix", "affix"]):
+                    case "compare":
+                        return f"({a} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {b})"
+                    case "in":
+                        return f"({a} {r.choice(['in', 'not in'])} {b})"
+                return f"{a}.{r.choice(['startswith', 'endswith'])}({b})"
             case "fraction":
                 ops = ["<", "<=", ">", ">=", "==", "!="]
                 rhs = self.frac_or_int(names, depth - 1)
@@ -257,11 +270,27 @@ class Generator:
                 self.row_expr(names, depth),
                 self.rows_expr(names, depth),
                 self.frac_expr(names, depth),
+                self.str_expr(names, depth),
             ]
         )
 
     def optional(self, names: list[str], depth: int) -> str:
         return self.rng.choice([MAYBE, "None", self.int_expr(names, depth)])
+
+    def str_expr(self, names: list[str], depth: int) -> str:
+        r = self.rng
+        if depth <= 0 or r.random() < 0.35:
+            return r.choice([STR, STR, '""', '"a"', '"ab"', '"é"', '"b a"'])
+        match r.choice(["concat", "slice", "index", "ifexp"]):
+            case "concat":
+                return f"({self.str_expr(names, depth - 1)} + {self.str_expr(names, depth - 1)})"
+            case "slice":
+                lo, hi = (r.choice(["", self.int_expr(names, 1)]) for _ in range(2))
+                return f"{self.str_expr(names, depth - 1)}[{lo}:{hi}]"
+            case "index":  # IndexError when out of range
+                return f"{self.str_expr(names, depth - 1)}[{self.int_expr(names, 1)}]"
+        a, b = self.str_expr(names, depth - 1), self.str_expr(names, depth - 1)
+        return f"({a} if {self.bool_expr(names, depth - 1)} else {b})"
 
     def frac_or_int(self, names: list[str], depth: int) -> str:
         if self.rng.random() < 0.6:
@@ -435,6 +464,7 @@ class Generator:
                 f"{ROW}: Row",
                 f"{ROWS}: list[Row]",
                 f"{FRAC}: Fraction",
+                f"{STR}: str",
             ]
         )
         return f"def {name}({params}) -> {returns}:\n" + textwrap.indent("\n".join(body), "    ")
@@ -479,6 +509,9 @@ def _value(v: object) -> str:
 def _lean_value(v: object) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, str):
+        chars = ", ".join(f"(Char.ofNat {ord(c)})" for c in v)
+        return f"([{chars}] : List Char)"
     if isinstance(v, list):
         return f"([{', '.join(map(_lean_value, v))}] : List Int)"
     if v is None:
@@ -492,7 +525,7 @@ def _lean_value(v: object) -> str:
 
 
 def _lean_args(args: list[object]) -> list[str]:
-    """Lean arguments for (x, y, z, flag, items, maybe, row, rows, q); `maybe`'s int is `some`."""
+    """Lean arguments for (x, y, z, flag, items, maybe, row, rows, q, s); `maybe`'s int is `some`."""
     out = list(map(_lean_value, args))
     if args[5] is not None:
         out[5] = f"(some {out[5]})"
@@ -530,6 +563,7 @@ def test_lean_computes_what_python_computes(tmp_path):
             args.append(_row(module, rng))
             args.append([_row(module, rng) for _ in range(rng.choice([0, 1, 2, 3]))])
             args.append(Fraction(rng.randint(-7, 7), rng.choice([1, 1, 2, 3, 4])))
+            args.append("".join(rng.choice("abé ") for _ in range(rng.choice([0, 1, 2, 4]))))
             try:
                 result = f(*args)
             except (ZeroDivisionError, IndexError, ValueError, TypeError):
