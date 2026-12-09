@@ -1,0 +1,141 @@
+"""ML preprocessing and metrics, with the properties a pipeline relies on proved.
+
+Theorems that would divide by zero for some inputs start by returning True for
+those: `implies(p, q)` evaluates `q` even when `p` is false, so it cannot guard
+a division.
+"""
+
+from dataclasses import dataclass
+from fractions import Fraction
+
+from lilproof import implies, prove
+
+# One-hot encoding: category `k` of `n`.
+
+
+def one_hot_has_length_n(k: int, n: int) -> bool:
+    return implies(0 <= n, len(one_hot(k, n)) == n)
+
+
+def one_hot_marks_k(k: int, n: int) -> bool:
+    if not 0 <= k < n:
+        return True
+    return one_hot(k, n)[k] == 1
+
+
+def one_hot_is_zero_elsewhere(k: int, n: int) -> bool:
+    if not 0 <= k < n:
+        return True
+    return all(one_hot(k, n)[i] == 0 for i in range(n) if i != k)
+
+
+@prove(one_hot_has_length_n)
+@prove(one_hot_marks_k)
+@prove(one_hot_is_zero_elsewhere)
+def one_hot(k: int, n: int) -> list[int]:
+    return [1 if i == k else 0 for i in range(n)]
+
+
+# Bucketing: fixed-width bins.
+
+
+def bucket_contains_value(x: int, width: int) -> bool:
+    if width <= 0:
+        return True
+    return bucket(x, width) * width <= x < (bucket(x, width) + 1) * width
+
+
+def buckets_are_ordered(x: int, y: int, width: int) -> bool:
+    if width <= 0:
+        return True
+    return implies(x <= y, bucket(x, width) <= bucket(y, width))
+
+
+@prove(bucket_contains_value)
+@prove(buckets_are_ordered)
+def bucket(x: int, width: int) -> int:
+    return x // width
+
+
+# Train/test split by key: deterministic, disjoint, and covering.
+
+
+def in_test(key: int) -> bool:
+    return key % 10 < 2
+
+
+def split_covers_keys(keys: list[int]) -> bool:
+    train, test = split(keys)
+    return len(train) + len(test) == len(keys)
+
+
+def split_is_disjoint(keys: list[int]) -> bool:
+    train, test = split(keys)
+    return all(k not in test for k in train)
+
+
+@prove(split_covers_keys)
+@prove(split_is_disjoint)
+def split(keys: list[int]) -> tuple[list[int], list[int]]:
+    return [k for k in keys if not in_test(k)], [k for k in keys if in_test(k)]
+
+
+# Metrics from a confusion matrix.
+
+
+@dataclass(frozen=True)
+class Counts:
+    tp: int
+    fp: int
+    tn: int
+    fn: int
+
+
+def counts_cover_pairs(pairs: list[tuple[int, int]]) -> bool:
+    """Every (predicted, actual) pair of 0/1 labels is counted exactly once."""
+    c = confusion(pairs)
+    binary = all(p[0] in (0, 1) and p[1] in (0, 1) for p in pairs)
+    return implies(binary, c.tp + c.fp + c.tn + c.fn == len(pairs))
+
+
+@prove(counts_cover_pairs)
+def confusion(pairs: list[tuple[int, int]]) -> Counts:
+    return Counts(
+        tp=len([p for p in pairs if p == (1, 1)]),
+        fp=len([p for p in pairs if p == (1, 0)]),
+        tn=len([p for p in pairs if p == (0, 0)]),
+        fn=len([p for p in pairs if p == (0, 1)]),
+    )
+
+
+def is_valid(c: Counts) -> bool:
+    return c.tp >= 0 and c.fp >= 0 and c.tn >= 0 and c.fn >= 0
+
+
+def precision_in_unit_interval(c: Counts) -> bool:
+    if not is_valid(c) or c.tp + c.fp == 0:
+        return True
+    return 0 <= precision(c) <= 1
+
+
+def accuracy_in_unit_interval(c: Counts) -> bool:
+    if not is_valid(c) or c.tp + c.fp + c.tn + c.fn == 0:
+        return True
+    return 0 <= accuracy(c) <= 1
+
+
+@prove(precision_in_unit_interval)
+def precision(c: Counts) -> Fraction:
+    return Fraction(c.tp, c.tp + c.fp)
+
+
+@prove(accuracy_in_unit_interval)
+def accuracy(c: Counts) -> Fraction:
+    return Fraction(c.tp + c.tn, c.tp + c.fp + c.tn + c.fn)
+
+
+if __name__ == "__main__":
+    pairs = [(1, 1), (1, 0), (0, 0), (0, 0), (0, 1)]
+    c = confusion(pairs)
+    print(one_hot(2, 4), bucket(17, 5), split([3, 10, 11, 21]))
+    print(c, precision(c), accuracy(c))  # ... 1/2 3/5

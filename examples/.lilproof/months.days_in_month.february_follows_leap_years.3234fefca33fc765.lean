@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,13 +116,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+def «is_leap» («year» : Int) : Bool :=
+  (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
 
-theorem «keeps_values_already_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), (((List.all «xs» (fun «x'1» => decide («lo» ≤ «x'1» ∧ «x'1» ≤ «hi»))) = true) → ((«clip» «xs» «lo» «hi») = «xs»)) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+def «days_in_month» («year» : Int) («month» : Int) : Int :=
+  (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
+
+theorem «february_follows_leap_years» : ∀ («year» : Int), (let «leap'1» : Bool := decide ((«is_leap» «year») = true); (((«leap'1» = true) → ((«days_in_month» «year» (2 : Int)) = (29 : Int))) ∧ ((¬(«leap'1» = true)) → ((«days_in_month» «year» (2 : Int)) = (28 : Int))))) := by
+  intro «year»
+  grind [«is_leap», «days_in_month»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_values_already_in_range»
+#print axioms LilProof.«february_follows_leap_years»

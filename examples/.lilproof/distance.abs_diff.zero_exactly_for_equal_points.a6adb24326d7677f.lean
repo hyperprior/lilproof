@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,13 +116,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+def «abs_diff» («a» : Int) («b» : Int) : Int :=
+  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
 
-theorem «keeps_length» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((Int.ofNat (List.length («clip» «xs» «lo» «hi»))) = (Int.ofNat (List.length «xs»))) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+theorem «zero_exactly_for_equal_points» : ∀ («a» : Int) («b» : Int), (((«a» = «b») → ((«abs_diff» «a» «b») = (0 : Int))) ∧ ((«a» ≠ «b») → ((«abs_diff» «a» «b») > (0 : Int)))) := by
+  intro «a» «b»
+  grind [«abs_diff»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_length»
+#print axioms LilProof.«zero_exactly_for_equal_points»

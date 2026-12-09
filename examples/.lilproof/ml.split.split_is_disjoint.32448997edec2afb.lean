@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,13 +116,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «in_test» («key» : Int) : Bool :=
+  (decide ((«key» % (10 : Int)) < (2 : Int)))
 
-theorem «stays_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «hi») → («lo» ≤ («clamp» «lo» «hi» «x») ∧ («clamp» «lo» «hi» «x») ≤ «hi»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+def «split» («keys» : List Int) : (List Int × List Int) :=
+  ((List.map (fun «k'1» => «k'1») (List.filter (fun «k'1» => decide (¬((«in_test» «k'1») = true))) «keys»)), (List.map (fun «k'2» => «k'2») (List.filter (fun «k'2» => decide ((«in_test» «k'2») = true)) «keys»)))
+
+theorem «split_is_disjoint» : ∀ («keys» : List Int), (let «tuple'1» : (List Int × List Int) := («split» «keys»); let «train'2» : List Int := «tuple'1».1; let «test'3» : List Int := «tuple'1».2; ((List.all «train'2» (fun «k'4» => decide («k'4» ∉ «test'3»))) = true)) := by
+  intro «keys»
+  first | grind [«in_test», «split»] | (induction «keys» <;> grind [«in_test», «split»])
 
 end LilProof
 
-#print axioms LilProof.«stays_in_range»
+#print axioms LilProof.«split_is_disjoint»

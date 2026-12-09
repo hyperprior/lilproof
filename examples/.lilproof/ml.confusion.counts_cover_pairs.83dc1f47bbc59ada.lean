@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,16 +116,20 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clean_age» («age» : Option Int) : Int :=
-  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
+@[ext, grind ext] structure «Counts» where
+  «tp» : Int
+  «fp» : Int
+  «tn» : Int
+  «fn» : Int
+deriving DecidableEq, Inhabited
 
-def «clean_age'ok» («age» : Option Int) : Bool :=
-  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
+def «confusion» («pairs» : List (Int × Int)) : «Counts» :=
+  («Counts».mk (Int.ofNat (List.length (List.map (fun «p'1» => «p'1») (List.filter (fun «p'1» => decide ((let «x'2» := «p'1»; let «y'3» := ((1 : Int), (1 : Int)); («x'2».1 = «y'3».1 ∧ «x'2».2 = «y'3».2)))) «pairs»)))) (Int.ofNat (List.length (List.map (fun «p'4» => «p'4») (List.filter (fun «p'4» => decide ((let «x'5» := «p'4»; let «y'6» := ((1 : Int), (0 : Int)); («x'5».1 = «y'6».1 ∧ «x'5».2 = «y'6».2)))) «pairs»)))) (Int.ofNat (List.length (List.map (fun «p'7» => «p'7») (List.filter (fun «p'7» => decide ((let «x'8» := «p'7»; let «y'9» := ((0 : Int), (0 : Int)); («x'8».1 = «y'9».1 ∧ «x'8».2 = «y'9».2)))) «pairs»)))) (Int.ofNat (List.length (List.map (fun «p'10» => «p'10») (List.filter (fun «p'10» => decide ((let «x'11» := «p'10»; let «y'12» := ((0 : Int), (1 : Int)); («x'11».1 = «y'12».1 ∧ «x'11».2 = «y'12».2)))) «pairs»)))))
 
-theorem «is_valid» : ∀ («age» : Option Int), (((decide ((«clean_age'ok» «age») = true))) = true ∧ ((0 : Int) ≤ («clean_age» «age») ∧ («clean_age» «age») ≤ (120 : Int))) := by
-  intro «age»
-  grind [«clean_age», «clean_age'ok»]
+theorem «counts_cover_pairs» : ∀ («pairs» : List (Int × Int)), (((let «c'1» : «Counts» := («confusion» «pairs»); (let «binary'8» : Bool := decide ((List.all «pairs» (fun «p'3» => decide (((let «x'4» := «p'3».1; let «t'5» := ((0 : Int), (1 : Int)); («x'4» = «t'5».1 ∨ «x'4» = «t'5».2))) ∧ ((let «x'6» := «p'3».2; let «t'7» := ((0 : Int), (1 : Int)); («x'6» = «t'7».1 ∨ «x'6» = «t'7».2)))))) = true); true))) = true ∧ (let «c'1» : «Counts» := («confusion» «pairs»); (let «binary'7» : Bool := decide ((List.all «pairs» (fun «p'2» => decide (((let «x'3» := «p'2».1; let «t'4» := ((0 : Int), (1 : Int)); («x'3» = «t'4».1 ∨ «x'3» = «t'4».2))) ∧ ((let «x'5» := «p'2».2; let «t'6» := ((0 : Int), (1 : Int)); («x'5» = «t'6».1 ∨ «x'5» = «t'6».2)))))) = true); ((«binary'7» = true) → (((((«Counts».«tp» «c'1») + («Counts».«fp» «c'1»)) + («Counts».«tn» «c'1»)) + («Counts».«fn» «c'1»)) = (Int.ofNat (List.length «pairs»))))))) := by
+  intro «pairs»
+  first | grind [«confusion»] | (induction «pairs» <;> grind [«confusion»])
 
 end LilProof
 
-#print axioms LilProof.«is_valid»
+#print axioms LilProof.«counts_cover_pairs»

@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,13 +116,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+def «bucket» («x» : Int) («width» : Int) : Int :=
+  (Int.fdiv «x» «width»)
 
-theorem «all_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → ((List.all («clip» «xs» «lo» «hi») (fun «y'1» => decide («lo» ≤ «y'1» ∧ «y'1» ≤ «hi»))) = true)) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+def «bucket'ok» («x» : Int) («width» : Int) : Bool :=
+  (decide («width» ≠ 0))
+
+theorem «bucket_contains_value» : ∀ («x» : Int) («width» : Int), (((if («width» ≤ (0 : Int)) then true else (decide (((«bucket'ok» «x» «width») = true) ∧ ((((«bucket» «x» «width») * «width») ≤ «x») → ((«bucket'ok» «x» «width») = true)))))) = true ∧ (if («width» ≤ (0 : Int)) then True else (((«bucket» «x» «width») * «width») ≤ «x» ∧ «x» < (((«bucket» «x» «width») + (1 : Int)) * «width»)))) := by
+  intro «x» «width»
+  grind [«bucket», «bucket'ok»]
 
 end LilProof
 
-#print axioms LilProof.«all_in_range»
+#print axioms LilProof.«bucket_contains_value»

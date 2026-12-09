@@ -27,6 +27,15 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- Dividing by the same positive number keeps order (`x // w <= y // w`).
+theorem «lilproof'ediv_mono» (a c b : Int) : 0 < b → a ≤ c → a / b ≤ c / b :=
+  Int.ediv_le_ediv
+grind_pattern «lilproof'ediv_mono» => a / b, c / b
+theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a b ≤ Int.fdiv c b := by
+  intro hb h
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
+  exact Int.ediv_le_ediv hb h
+grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -107,13 +116,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «midpoint» («lo» : Int) («hi» : Int) : Int :=
-  («lo» + ((«hi» - «lo») / (2 : Int)))
+def «bucket» («x» : Int) («width» : Int) : Int :=
+  (Int.fdiv «x» «width»)
 
-theorem «splits_evenly» : ∀ («lo» : Int) («hi» : Int), (let «m'1» := («midpoint» «lo» «hi»); ((«lo» ≤ «hi») → ((0 : Int) ≤ ((«hi» - «m'1») - («m'1» - «lo»)) ∧ ((«hi» - «m'1») - («m'1» - «lo»)) ≤ (1 : Int)))) := by
-  intro «lo» «hi»
-  grind [«midpoint»]
+def «bucket'ok» («x» : Int) («width» : Int) : Bool :=
+  (decide («width» ≠ 0))
+
+theorem «buckets_are_ordered» : ∀ («x» : Int) («y» : Int) («width» : Int), (((if («width» ≤ (0 : Int)) then true else (decide (((«bucket'ok» «x» «width») = true) ∧ ((«bucket'ok» «y» «width») = true))))) = true ∧ (if («width» ≤ (0 : Int)) then True else ((«x» ≤ «y») → ((«bucket» «x» «width») ≤ («bucket» «y» «width»))))) := by
+  intro «x» «y» «width»
+  grind [«bucket», «bucket'ok»]
 
 end LilProof
 
-#print axioms LilProof.«splits_evenly»
+#print axioms LilProof.«buckets_are_ordered»
