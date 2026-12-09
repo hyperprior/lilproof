@@ -255,6 +255,15 @@ theorem «lilproof'mul_nonpos» (a b : Int) : 0 ≤ a → b ≤ 0 → a * b ≤ 
 grind_pattern «lilproof'mul_nonpos» => a * b
 theorem «lilproof'pow_two» (a : Int) : a ^ 2 = a * a := by simp [Int.pow_succ, Int.pow_zero]
 grind_pattern «lilproof'pow_two» => a ^ 2
+theorem «lilproof'rat_mul_self_nonneg» (a : Rat) : 0 ≤ a * a := by
+  rcases (Rat.le_total : (0 : Rat) ≤ a ∨ a ≤ 0) with h | h
+  · exact Rat.mul_nonneg h h
+  · have h' : 0 ≤ -a := by grind
+    have := Rat.mul_nonneg h' h'
+    grind
+grind_pattern «lilproof'rat_mul_self_nonneg» => a * a
+theorem «lilproof'rat_pow_two» (a : Rat) : a ^ 2 = a * a := by grind
+grind_pattern «lilproof'rat_pow_two» => a ^ 2
 theorem «lilproof'ediv_add_emod» (a b : Int) : b * (a / b) + a % b = a := Int.mul_ediv_add_emod a b
 grind_pattern «lilproof'ediv_add_emod» => a / b
 grind_pattern «lilproof'ediv_add_emod» => a % b
@@ -301,6 +310,27 @@ theorem «lilproof'rat_le_max» (xs : List Rat) (x : Rat) : x ∈ xs → x ≤ (
   | none => simp_all
   | some a => exact (List.max?_le_iff hm).mp Rat.le_refl x h
 grind_pattern «lilproof'rat_le_max» => x ∈ xs, xs.max?
+-- `min(xs)` / `max(xs)` of a non-empty list is one of its elements.
+theorem «lilproof'min_mem» (xs : List Int) : xs ≠ [] → (xs.min?).getD 0 ∈ xs := by
+  intro h; cases hm : xs.min? with
+  | none => simp_all
+  | some a => exact List.min?_mem hm
+grind_pattern «lilproof'min_mem» => (xs.min?).getD 0
+theorem «lilproof'max_mem» (xs : List Int) : xs ≠ [] → (xs.max?).getD 0 ∈ xs := by
+  intro h; cases hm : xs.max? with
+  | none => simp_all
+  | some a => exact List.max?_mem hm
+grind_pattern «lilproof'max_mem» => (xs.max?).getD 0
+theorem «lilproof'rat_min_mem» (xs : List Rat) : xs ≠ [] → (xs.min?).getD 0 ∈ xs := by
+  intro h; cases hm : xs.min? with
+  | none => simp_all
+  | some a => exact List.min?_mem hm
+grind_pattern «lilproof'rat_min_mem» => (xs.min?).getD 0
+theorem «lilproof'rat_max_mem» (xs : List Rat) : xs ≠ [] → (xs.max?).getD 0 ∈ xs := by
+  intro h; cases hm : xs.max? with
+  | none => simp_all
+  | some a => exact List.max?_mem hm
+grind_pattern «lilproof'rat_max_mem» => (xs.max?).getD 0
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -417,6 +447,39 @@ theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited 
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
   exact List.getElem_idxOf hlt
 grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs ((List.idxOf x xs : Nat) : Int)
+-- `xs[i]` in range is an element of `xs`; `[f(x) for x in xs][i]` is `f(xs[i])`;
+-- `xs.index(x)` of a member is in range.
+theorem «lilproof'get_mem» {{α : Type}} [Inhabited α] (xs : List α) (i : Int) :
+    0 ≤ i → i < (xs.length : Int) → «lilproof'get» xs i ∈ xs := by
+  intro h0 h1
+  have : i.toNat < xs.length := by omega
+  simp only [«lilproof'get», «lilproof'index», show ¬ i < 0 by omega, ite_false]
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem this]
+  exact List.getElem_mem this
+grind_pattern «lilproof'get_mem» => «lilproof'get» xs i
+theorem «lilproof'get_map» {{α β : Type}} [Inhabited α] [Inhabited β] (f : α → β) (xs : List α)
+    (i : Int) : 0 ≤ i → i < (xs.length : Int) →
+      «lilproof'get» (xs.map f) i = f («lilproof'get» xs i) := by
+  intro h0 h1
+  have : i.toNat < xs.length := by omega
+  simp only [«lilproof'get», «lilproof'index», show ¬ i < 0 by omega, ite_false, List.length_map]
+  rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map,
+    List.getElem?_eq_getElem this]
+  rfl
+grind_pattern «lilproof'get_map» => «lilproof'get» (xs.map f) i
+grind_pattern «lilproof'get_map» => «lilproof'get» xs i, xs.map f
+theorem «lilproof'idxOf_lt» {{α : Type}} [BEq α] [LawfulBEq α] (xs : List α) (x : α) :
+    x ∈ xs → List.idxOf x xs < xs.length := List.idxOf_lt_length_of_mem
+grind_pattern «lilproof'idxOf_lt» => List.idxOf x xs
+theorem «lilproof'mem_map» {{α β : Type}} (f : α → β) (xs : List α) (a : α) :
+    a ∈ xs → f a ∈ xs.map f := List.mem_map_of_mem
+grind_pattern «lilproof'mem_map» => a ∈ xs, xs.map f
+theorem «lilproof'mem_range» (a b i : Int) : i ∈ «lilproof'range» a b ↔ a ≤ i ∧ i < b := by
+  simp only [«lilproof'range», List.mem_map, List.mem_range]
+  constructor
+  · rintro ⟨n, hn, rfl⟩; omega
+  · intro h; exact ⟨(i - a).toNat, by omega, by omega⟩
+grind_pattern «lilproof'mem_range» => i ∈ «lilproof'range» a b
 -- Termination of recursive functions: Lean measures each argument by `sizeOf`.
 -- For an `Int` that is about its absolute value; a sublist is no larger than
 -- its list, and smaller when it is shorter.
@@ -796,6 +859,7 @@ class _Translator:
         # (a Prop), rather than to what it returns.
         self.ok_mode = False
         self.helpers: set[str] = set()  # header defs the generated code uses
+        self.conditions = 0  # how many `ok` conditions have been produced
         self.defining: set[types.FunctionType] = set()  # functions `define` is emitting
         self.recursed: set[types.FunctionType] = set()  # of those, the ones calling themselves
         self.recursive: list[str] = []  # Lean names of recursive defs, for the default proof
@@ -901,6 +965,28 @@ class _Translator:
             )
             self.def_names.append(name)
         self.defining.discard(fn.obj)
+
+    def unfolding(self, fn: _Function, stmts: list[ast.stmt]) -> str:
+        """`grind` told to unfold the functions `stmts` (already translated) call,
+        for proofs inside `fn`'s definition such as loop invariants. Only those, so
+        the Lean text does not depend on what else is being translated."""
+        names = set()
+        for node in (n for s in stmts for n in ast.walk(s)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                continue
+            try:
+                callee = self.resolve(fn, node, node.func.id)
+            except Unsupported:
+                continue
+            if not isinstance(callee, types.FunctionType) or callee is implies:
+                continue
+            f = self.function(callee)
+            if f.obj is fn.obj:
+                continue
+            names.add(lean_name(f.name))
+            if self.partial(f):
+                names.add(lean_name(f"{f.name}'ok"))
+        return f"grind [{', '.join(sorted(names))}]" if names else "grind"
 
     def termination(self, fn: _Function) -> str:
         """The termination proof of `fn`'s def just translated, if it calls itself.
@@ -1196,25 +1282,44 @@ class _Translator:
                 value = f"({value}, {s}.2 && {body_ok})"
                 typ = f"({state_type}) × Bool"
             elif subtype:
-                value = f"⟨{value}, by have := {s}.property; grind⟩"
+                value = f"⟨{value}, by have := {s}.property; {self.unfolding(fn, body)}⟩"
                 typ = subtype
             else:
                 typ = state_type
             return f"(fun ({s} : {typ}) ({x} : {_lean_type(elem)}) => {lets} {value})"
 
+        def iterations_ok() -> str | None:
+            """Whether every iteration raises nothing: None if none can; if that
+            depends only on the item, not on the locals the loop changes, a
+            `List.all` over the items (which proofs handle without induction);
+            else a fold carrying it with the locals."""
+            x, inner = self.fresh(name), {k: v for k, v in env.items() if k not in changed}
+            names = [self.fresh(v) for v, _ in carried]
+            for (v, t), var in zip(carried, names):
+                inner[v] = _from_value(var, t)
+            inner[name] = (x, elem)
+            before = self.conditions
+            body_ok = self.block(fn, body, inner, str, lambda _: "true")
+            if self.conditions == before:  # no statement can raise
+                return None
+            if not any(var in body_ok for var in names):
+                return f"(List.all {items} (fun ({x} : {_lean_type(elem)}) => {body_ok}))"
+            return f"(List.foldl {step(True)} ({init}, true) {items}).2"
+
         after = {k: v for k, v in env.items() if k not in changed and k != name}
-        if self.ok_mode:
-            ok_fold = f"(List.foldl {step(True)} ({init}, true) {items}).2"
+        ok_iterations = iterations_ok() if self.ok_mode else None
         fold = self.fresh("loop")
         lets = unpack(f"{fold}.val" if subtype else fold, after)
-        start = f"⟨{init}, by grind⟩" if subtype else init
+        start = f"⟨{init}, by {self.unfolding(fn, body)}⟩" if subtype else init
         term = (
             f"(let {fold} : {subtype or state_type} := List.foldl {step(False)} {start} {items}; "
         )
         term += f"{lets} "
         term += f"{self.block(fn, rest, after, wrap, end)})"
         if self.ok_mode:
-            term = _guard(self.ok(fn, iterable, env), f"({ok_fold} && {term})")
+            if ok_iterations is not None:
+                term = f"({ok_iterations} && {term})"
+            term = _guard(self.ok(fn, iterable, env), term)
         return term
 
     def bind(
@@ -1428,6 +1533,12 @@ class _Translator:
         """When evaluating `node` raises no exception, as a Lean Prop; None
         when it never raises. Follows Python's evaluation order and
         short-circuiting: `b` in `a and b` is evaluated only if `a` holds."""
+        condition = self.raises_unless(fn, node, env)
+        self.conditions += condition is not None
+        return condition
+
+    def raises_unless(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
+        """`ok`'s condition, before counting it."""
         match node:
             case ast.UnaryOp(op=ast.Not(), operand=a):
                 return self.ok(fn, a, env)
