@@ -3,8 +3,9 @@
 [![lil pump tweet](https://raw.githubusercontent.com/hyperprior/lilproof/033d168caff230486e6080e44e6449d473627f46e76e57e424f68470ff409412/lil-pump-tweet.png)](https://x.com/lilpump/status/2130227886078689765)
 
 **Prove properties of Python functions in Lean 4, with a decorator.** The theorem is plain
-Python; lilproof translates it and the function into Lean, and Lean's kernel checks the proof
-when the module is imported.
+Python; `lilproof check` translates it and the function into Lean, and Lean's kernel checks
+the proof, at build time. At runtime `@prove` only registers the claim: importing the module
+does no proof work.
 
 ```python
 from lilproof import implies, prove, theorem
@@ -20,8 +21,9 @@ def clamp(lo: int, hi: int, x: int) -> int:
 
 `@theorem` marks `clamp_bounds` as a claim, true for every argument: a plain function with
 annotated parameters returning `bool`, and the only kind `@prove` accepts. `@prove` returns
-`clamp` unchanged once Lean has proved that `clamp_bounds` returns `True` for
-**every** `lo`, `hi` and `x`, not just the ones a test tries. lilproof checks this Lean:
+`clamp` unchanged. `lilproof check` (over files or directories, `.` by default) imports each
+module that uses `@prove` and has Lean prove that `clamp_bounds` returns `True` for
+**every** `lo`, `hi` and `x`, not just the ones a test tries. It checks this Lean:
 
 ```lean
 def «clamp» («lo» «hi» «x» : Int) : Int :=
@@ -32,14 +34,19 @@ theorem «clamp_bounds» : ∀ («lo» «hi» «x» : Int), ((«lo» ≤ «hi»)
   grind [«clamp»]
 ```
 
-## A false theorem fails the import
+## A false theorem fails the check
 
 Drop the precondition and the theorem is false when `lo > hi`. lilproof runs the theorem in
-Python on sample inputs to tell a false theorem from a proof Lean could not find:
+Python on sample inputs to tell a false theorem from a proof Lean could not find, and
+`lilproof check` exits 1:
 
 ```text
-ProofError: example.py:3: clamp_bounds: false: clamp_bounds(lo=0, hi=-1, x=0) returns False
+example.py:3: clamp_bounds: false: clamp_bounds(lo=0, hi=-1, x=0) returns False
+lilproof: 0 proved, 1 failed
 ```
+
+`lilproof.check(func)` does the same from Python for one function's claims, raising
+`ProofError` (with `.counterexample`): handy in a notebook or a test.
 
 When there is no counterexample, the error has Lean's messages, each pointing at the Python
 function it is about, and the generated Lean. The default proof is `grind` told to unfold
@@ -81,21 +88,20 @@ Each proof is recorded in a `.lilproof/` directory beside its module, named afte
 function and theorem and the hash of the generated Lean. A record is a
 `-- lilproof: checked with Lean 4.36.0` line, then the generated Lean (whose import names
 the header by a hash of it, so a lilproof release that changes the header re-proves). While
-the Lean is unchanged, the record stands in for running Lean. Commit `.lilproof/` and ship it
-in your package: users, CI and production then import without Lean, and without the half
-second or so Lean takes per proof.
+the Lean is unchanged, `lilproof check` reuses the record instead of running Lean. Commit
+`.lilproof/`: whoever changes a proof runs Lean; everyone else's check is instant.
 
 In CI, rerun every proof and require each to be recorded:
 
 ```sh
-LILPROOF=check pytest
+lilproof check --frozen
 ```
 
 If Lean then rejects a proof that a different Lean release recorded, the error says so.
-At exit, `LILPROOF=check` also lists the records no proof used of each module that ran
-proofs: those of renamed or deleted functions and theorems. `LILPROOF=prune pytest` proves
-like the default mode and deletes them at exit (unless a proof failed). Records of modules
-the process never imported are left alone, so a deleted module's records are yours to remove.
+`--frozen` also lists the records no proof used of each module checked: those of renamed or
+deleted functions and theorems. `lilproof check --prune` proves like the default and deletes
+them (unless a proof failed). Records of modules not checked are left alone, so a deleted
+module's records are yours to remove.
 
 `LILPROOF_DIR` puts all records in one directory instead.
 
@@ -219,7 +225,7 @@ Proofs of code that calls `line_total` account for the check: the call raises un
 The theorem is proved, by Lean's kernel, about the Lean translation of your Python source.
 Trusted: lilproof's translator (each construct above means the same in both languages), that
 the source `inspect` reads is the code that runs, and committed `.lilproof/` records, which
-stand in for a proof until `LILPROOF=check` reruns it.
+stand in for a proof until `lilproof check --frozen` reruns it.
 
 Inspired by [inlean](https://github.com/shergin/inlean), which goes the other way: Lean in
 Rust, compiled to Rust.

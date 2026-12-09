@@ -28,7 +28,7 @@
     description = "Re-prove the examples and rewrite examples/.lilproof/";
     exec = ''
       rm -f examples/.lilproof/*.lean
-      for f in examples/*.py; do python "$f" > /dev/null || exit 1; done
+      lilproof check examples
     '';
   };
 

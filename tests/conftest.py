@@ -1,14 +1,14 @@
 import pytest
 
-from lilproof import LeanNotFound
+from lilproof import LeanNotFound, _prove
 from lilproof._lean import find_lean
 
 
 @pytest.fixture(autouse=True)
 def records(tmp_path, monkeypatch):
-    """Each test records proofs in its own directory, in the default mode."""
+    """Each test records proofs in its own directory, and registers its own proofs."""
     monkeypatch.setenv("LILPROOF_DIR", str(tmp_path))
-    monkeypatch.delenv("LILPROOF", raising=False)
+    monkeypatch.setattr(_prove, "_registry", [])
     return tmp_path
 
 

@@ -8,7 +8,16 @@ from conftest import needs_lean
 from loops import positives_minus_count
 
 import lilproof._lean
-from lilproof import LeanNotFound, PreconditionError, ProofError, implies, prove, requires, theorem
+from lilproof import (
+    LeanNotFound,
+    PreconditionError,
+    ProofError,
+    check,
+    implies,
+    prove,
+    requires,
+    theorem,
+)
 
 pytestmark = needs_lean
 
@@ -29,6 +38,7 @@ def clamp(lo: int, hi: int, x: int) -> int:
 
 def test_proves_a_true_theorem_and_returns_the_function_unchanged():
     assert prove(clamp_bounds)(clamp) is clamp
+    check(clamp)
 
 
 @theorem
@@ -40,13 +50,13 @@ def literals_are_ints(x: int) -> bool:
 
 def test_literals_are_ints_not_nats():
     with pytest.raises(ProofError) as e:
-        prove(literals_are_ints)(clamp)
+        check(prove(literals_are_ints)(clamp), literals_are_ints)
     assert e.value.counterexample is not None
 
 
 def test_false_theorem_reports_a_counterexample():
     with pytest.raises(ProofError) as e:
-        prove(clamp_at_most_hi)(clamp)
+        check(prove(clamp_at_most_hi)(clamp), clamp_at_most_hi)
     found = e.value.counterexample
     assert found is not None
     assert clamp_at_most_hi(**found) is False
@@ -54,41 +64,29 @@ def test_false_theorem_reports_a_counterexample():
 
 
 def test_recorded_proof_needs_no_lean(records, monkeypatch):
-    prove(clamp_bounds)(clamp)
+    check(prove(clamp_bounds)(clamp), clamp_bounds)
     assert len(list(records.glob("*.lean"))) == 1
 
     def no_lean():
         raise LeanNotFound("no Lean here")
 
     monkeypatch.setattr(lilproof._lean, "find_lean", no_lean)
-    prove(clamp_bounds)(clamp)
+    check(prove(clamp_bounds)(clamp), clamp_bounds)
     with pytest.raises(LeanNotFound):
-        prove(clamp_bounds, tactic="grind [«clamp»]\n  done")(clamp)
-
-
-def test_check_mode_requires_a_record(monkeypatch):
-    monkeypatch.setenv("LILPROOF", "check")
-    with pytest.raises(ProofError, match="not recorded"):
-        prove(clamp_bounds)(clamp)
-    monkeypatch.delenv("LILPROOF")
-    prove(clamp_bounds)(clamp)
-    monkeypatch.setenv("LILPROOF", "check")
-    prove(clamp_bounds)(clamp)
+        check(prove(clamp_bounds, tactic="grind [«clamp»]\n  done")(clamp), clamp_bounds)
 
 
 def test_changed_proof_replaces_its_record(records):
-    prove(clamp_bounds)(clamp)
-    prove(clamp_bounds, tactic="unfold «clamp»\nomega")(clamp)
+    check(prove(clamp_bounds)(clamp), clamp_bounds)
+    check(prove(clamp_bounds, tactic="unfold «clamp»\nomega")(clamp), clamp_bounds)
     [record] = records.glob("*.lean")
     assert "omega" in record.read_text()
 
 
 def test_tactic_indented_with_the_surrounding_code():
-    prove(
-        clamp_bounds,
-        tactic="""unfold clamp
-                  omega""",
-    )(clamp)
+    tactic = """unfold clamp
+                omega"""
+    check(prove(clamp_bounds, tactic=tactic)(clamp), clamp_bounds)
 
 
 @pytest.mark.parametrize("tactic", ["sorry", "native_decide"])
@@ -101,12 +99,12 @@ def test_unchecked_proofs_are_rejected(tactic):
         return a + b
 
     with pytest.raises(ProofError, match="axioms"):
-        prove(two_plus_two, tactic=tactic)(add)
+        check(prove(two_plus_two, tactic=tactic)(add), two_plus_two)
 
 
 def test_lean_errors_point_at_the_python_theorem():
     with pytest.raises(ProofError) as e:
-        prove(clamp_bounds, tactic="omega")(clamp)
+        check(prove(clamp_bounds, tactic="omega")(clamp), clamp_bounds)
     assert f"{__file__}:" in str(e.value)
     assert e.value.counterexample is None
 
@@ -374,7 +372,7 @@ def facts() -> bool:
 def test_translation_agrees_with_python():
     assert facts()
     # One theorem of ~100 facts (#31); `Rat`'s gcd needs the kernel.
-    prove(facts, tactic="decide +kernel")(branches)
+    check(prove(facts, tactic="decide +kernel")(branches), facts)
 
 
 @theorem
@@ -389,12 +387,15 @@ def guarded_quotient_times_divisor_at_most(a: int, b: int) -> bool:
 
 def test_a_theorem_that_can_raise_is_false():
     with pytest.raises(ProofError, match="raises ZeroDivisionError") as e:
-        prove(quotient_times_divisor_at_most)(divide)
+        check(prove(quotient_times_divisor_at_most)(divide), quotient_times_divisor_at_most)
     assert e.value.counterexample["b"] == 0
 
 
 def test_a_guarded_division_proves():
-    prove(guarded_quotient_times_divisor_at_most)(divide)
+    check(
+        prove(guarded_quotient_times_divisor_at_most)(divide),
+        guarded_quotient_times_divisor_at_most,
+    )
 
 
 def last(xs: list[int]) -> int:
@@ -408,7 +409,7 @@ def last_is_an_element(xs: list[int]) -> bool:
 
 def test_indexing_an_empty_list_is_a_counterexample():
     with pytest.raises(ProofError, match="raises IndexError") as e:
-        prove(last_is_an_element)(last)
+        check(prove(last_is_an_element)(last), last_is_an_element)
     assert e.value.counterexample["xs"] == []
 
 
@@ -427,8 +428,8 @@ def clipping_keeps_the_length(xs: list[int], lo: int, hi: int) -> bool:
 
 
 def test_list_comprehension_proofs():
-    prove(clipped_values_are_in_range)(clip_all)
-    prove(clipping_keeps_the_length)(clip_all)
+    check(prove(clipped_values_are_in_range)(clip_all), clipped_values_are_in_range)
+    check(prove(clipping_keeps_the_length)(clip_all), clipping_keeps_the_length)
 
 
 def positives_total(xs: list[int]) -> int:
@@ -441,7 +442,7 @@ def positives_total_is_non_negative(xs: list[int]) -> bool:
 
 
 def test_facts_that_need_induction_prove_by_default():
-    prove(positives_total_is_non_negative)(positives_total)
+    check(prove(positives_total_is_non_negative)(positives_total), positives_total_is_non_negative)
 
 
 def strip_prefix(code: str, prefix: str) -> str:
@@ -474,11 +475,11 @@ def split_then_join(line: str, sep: str) -> bool:
 
 
 def test_strs():
-    prove(never_longer)(strip_prefix)
+    check(prove(never_longer)(strip_prefix), never_longer)
     with pytest.raises(ProofError, match=r"first_char_is_one_char\(s=''\) raises IndexError"):
-        prove(first_char_is_one_char)(first_char)
+        check(prove(first_char_is_one_char)(first_char), first_char_is_one_char)
     with pytest.raises(ProofError, match=r"sep=''\) raises ValueError"):
-        prove(split_then_join)(fields)
+        check(prove(split_then_join)(fields), split_then_join)
 
 
 def triangular(n: int) -> int:
@@ -546,21 +547,27 @@ def gcd_of_zero(a: int) -> bool:
 
 
 def test_recursion():
-    prove(triangle_formula)(triangular)
-    prove(factorial_positive)(factorial)
-    prove(total_of_two)(total)
+    check(prove(triangle_formula)(triangular), triangle_formula)
+    check(prove(factorial_positive)(factorial), factorial_positive)
+    check(prove(total_of_two)(total), total_of_two)
     with pytest.raises(ProofError, match=r"per_step_needs_a_divisor\(n=1, d=0\) raises Zero"):
-        prove(per_step_needs_a_divisor)(per_step)
+        check(prove(per_step_needs_a_divisor)(per_step), per_step_needs_a_divisor)
     with pytest.raises(ProofError, match=r"forever: Lean could not prove that it terminates"):
-        prove(forever_is_zero)(forever)
+        check(prove(forever_is_zero)(forever), forever_is_zero)
     with pytest.raises(ProofError, match=r"gcd: Lean could not prove that it terminates"):
-        prove(gcd_of_zero)(gcd)
+        check(prove(gcd_of_zero)(gcd), gcd_of_zero)
 
 
 def test_loop_invariants():
-    prove(loops.positives_minus_count_is_non_negative)(loops.positives_minus_count)
+    check(
+        prove(loops.positives_minus_count_is_non_negative)(loops.positives_minus_count),
+        loops.positives_minus_count_is_non_negative,
+    )
     with pytest.raises(ProofError, match="raises AssertionError"):
-        prove(loops.running_total_is_non_negative)(loops.running_total)
+        check(
+            prove(loops.running_total_is_non_negative)(loops.running_total),
+            loops.running_total_is_non_negative,
+        )
 
 
 @theorem
@@ -578,9 +585,9 @@ def next_age_is_bigger(age: int | None) -> bool:
 
 
 def test_optional_ints():
-    prove(filled_age_is_never_negative)(fill_age)
+    check(prove(filled_age_is_never_negative)(fill_age), filled_age_is_never_negative)
     with pytest.raises(ProofError, match="raises TypeError") as e:
-        prove(next_age_is_bigger)(next_age)
+        check(prove(next_age_is_bigger)(next_age), next_age_is_bigger)
     assert e.value.counterexample == {"age": None}
 
 
@@ -595,9 +602,9 @@ def total_is_non_negative(o: Order) -> bool:
 
 
 def test_records():
-    prove(reversing_twice_is_identity)(reversed_segment)
+    check(prove(reversing_twice_is_identity)(reversed_segment), reversing_twice_is_identity)
     with pytest.raises(ProofError, match="returns False") as e:
-        prove(total_is_non_negative)(order_total)
+        check(prove(total_is_non_negative)(order_total), total_is_non_negative)
     assert order_total(e.value.counterexample["o"]) < 0
 
 
@@ -612,9 +619,9 @@ def revenue_is_non_negative(orders: list[Order]) -> bool:
 
 
 def test_lists_of_records():
-    prove(only_rushed_kept)(rushed)
+    check(prove(only_rushed_kept)(rushed), only_rushed_kept)
     with pytest.raises(ProofError, match="returns False") as e:
-        prove(revenue_is_non_negative)(revenue)
+        check(prove(revenue_is_non_negative)(revenue), revenue_is_non_negative)
     assert revenue(e.value.counterexample["orders"]) < 0
 
 
@@ -639,10 +646,10 @@ def sorted_pair_is_ordered(x: int, y: int) -> bool:
 
 
 def test_tuples():
-    prove(recombines)(div_mod)
-    prove(sorted_pair_is_ordered)(sorted_pair)
+    check(prove(recombines)(div_mod), recombines)
+    check(prove(sorted_pair_is_ordered)(sorted_pair), sorted_pair_is_ordered)
     with pytest.raises(ProofError, match="raises ZeroDivisionError"):
-        prove(recombines_without_guard)(div_mod)
+        check(prove(recombines_without_guard)(div_mod), recombines_without_guard)
 
 
 @theorem
@@ -658,9 +665,9 @@ def average_is_non_negative(xs: list[Fraction]) -> bool:
 
 
 def test_fractions():
-    prove(mean_is_between)(mean)
+    check(prove(mean_is_between)(mean), mean_is_between)
     with pytest.raises(ProofError, match="returns False") as e:
-        prove(average_is_non_negative)(average)
+        check(prove(average_is_non_negative)(average), average_is_non_negative)
     assert average(e.value.counterexample["xs"]) < 0
 
 
@@ -675,7 +682,7 @@ def position_is_valid(x: int, xs: list[int]) -> bool:
 
 def test_list_index():
     with pytest.raises(ProofError, match="raises ValueError") as e:
-        prove(position_is_valid)(position)
+        check(prove(position_is_valid)(position), position_is_valid)
     assert e.value.counterexample["x"] not in e.value.counterexample["xs"]
 
 
@@ -715,11 +722,11 @@ def test_requires():
         subtotal(Order(-1, 3, False, None, []))
     # A caller's proof accounts for the check: unguarded, it raises.
     with pytest.raises(ProofError, match="raises PreconditionError"):
-        prove(batch_is_non_negative)(batch)
-    prove(sane_batch_is_non_negative)(batch)
+        check(prove(batch_is_non_negative)(batch), batch_is_non_negative)
+    check(prove(sane_batch_is_non_negative)(batch), sane_batch_is_non_negative)
     # So does a proof of the checked function itself, though the body never raises.
     with pytest.raises(ProofError, match="raises PreconditionError"):
-        prove(subtotal_doubled_is_even)(subtotal)
+        check(prove(subtotal_doubled_is_even)(subtotal), subtotal_doubled_is_even)
 
 
 LIMIT: Final = 10
@@ -744,12 +751,12 @@ def capped_always_at_most_limit(x: int, enabled: bool) -> bool:
 
 
 def test_bool_parameters_and_final_constants():
-    prove(capped_bounds)(capped)
+    check(prove(capped_bounds)(capped), capped_bounds)
 
 
 def test_counterexample_with_a_bool_parameter():
     with pytest.raises(ProofError) as e:
-        prove(capped_always_at_most_limit)(capped)
+        check(prove(capped_always_at_most_limit)(capped), capped_always_at_most_limit)
     found = e.value.counterexample
     assert found is not None and found["enabled"] is False
     assert capped_always_at_most_limit(**found) is False
@@ -765,7 +772,7 @@ def squares_are_non_negative(x: int, y: int) -> bool:
 
 
 def test_non_linear_facts_need_no_tactic():
-    prove(squares_are_non_negative)(square)
+    check(prove(squares_are_non_negative)(square), squares_are_non_negative)
 
 
 def test_helpers_and_nested_functions():
@@ -787,4 +794,5 @@ def test_helpers_and_nested_functions():
     def sign_magnitude(x: int) -> int:
         return sign(x) * x
 
+    check(sign_magnitude)
     assert sign_magnitude(-5) == 5

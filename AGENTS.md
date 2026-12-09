@@ -11,16 +11,18 @@ Lean's kernel prove the theorem for all inputs.
 - `src/lilproof/_lean.py`: finds and runs `lean` (in the module's directory, so elan honours
   a `lean-toolchain` there), parses messages and the `#print axioms` report, applies the
   trust policy (`STANDARD_AXIOMS`).
-- `src/lilproof/_prove.py`: the decorator, `.lilproof/` proof records, `LILPROOF=check`
-  and `LILPROOF=prune` (an `atexit` report of unused records), counterexample search in
-  Python.
-- `src/lilproof/_cli.py`: the `lilproof` command. `lilproof guide` prints
-  `src/lilproof/guide.md`, the agent-facing usage guide: update it with any user-visible
-  change (subset, API, messages). `tests/test_cli.py` proves its complete example.
+- `src/lilproof/_prove.py`: the decorators (`@theorem`, `@prove` which only registers a
+  `Proof`, `@requires`), `check()`/`run()` which prove, `.lilproof/` proof records, unused
+  records, counterexample search in Python.
+- `src/lilproof/_cli.py`: the `lilproof` command. `lilproof check [paths] [--frozen|--prune]`
+  imports every module that uses `@prove` and proves the registry (no proof work happens
+  at import). `lilproof guide` prints `src/lilproof/guide.md`, the agent-facing usage
+  guide: update it with any user-visible change (subset, API, messages).
+  `tests/test_cli.py` proves its complete example through `lilproof check`.
 - `tests/test_translate.py`: rejections; no Lean needed. `tests/test_prove.py`: end to end
   through Lean; skipped when Lean is missing. `tests/test_records.py`: record format, Lean
-  versions, prune and check reports. `tests/test_examples.py` runs each example
-  with `LILPROOF=check`. `tests/test_fuzz.py` generates random functions from the subset
+  versions, `--frozen` and `--prune`. `tests/test_examples.py` runs
+  `lilproof check --frozen` on each example. `tests/test_fuzz.py` generates random functions from the subset
   (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
   one batched file.
 - `examples/`: runnable scripts with committed `examples/.lilproof/` records. New features

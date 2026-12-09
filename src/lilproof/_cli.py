@@ -1,10 +1,23 @@
-"""The `lilproof` command."""
+"""The `lilproof` command: proofs are checked here, at build time, not at import."""
 
 from __future__ import annotations
 
 import argparse
+import importlib
+import re
 import sys
+import traceback
 from importlib import resources
+from pathlib import Path
+
+from . import _prove
+from ._lean import LeanNotFound
+from ._translate import Unsupported
+
+# Directories never searched for modules.
+_SKIP = {"__pycache__", "node_modules", "site-packages", "venv", "build", "dist"}
+# A module that registers proofs at import: `@prove(` or `prove(` starting a line.
+_PROVES = re.compile(r"^\s*@(?:\w+\.)?prove\(|^(?:\w+\.)?prove\(", re.MULTILINE)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -15,6 +28,99 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "guide", help="print how to use lilproof, written for coding agents (Markdown)"
     )
-    parser.parse_args(argv)
-    sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text(encoding="utf-8"))
-    return 0
+    check = commands.add_parser(
+        "check",
+        help="prove every @prove in the given files and directories, recording each proof",
+        description="Import every module under PATHS that uses @prove, and prove what it claims: "
+        "a proof whose .lilproof/ record matches is reused, any other runs in Lean and is "
+        "recorded. Exits 1 if any proof fails.",
+    )
+    check.add_argument("paths", nargs="*", default=["."], type=Path, metavar="PATHS")
+    mode = check.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--frozen",
+        action="store_true",
+        help="for CI: run Lean on every proof, require each to be recorded, list unused records",
+    )
+    mode.add_argument(
+        "--prune", action="store_true", help="also delete records no proof used (if all pass)"
+    )
+    args = parser.parse_args(argv)
+    if args.command == "guide":
+        sys.stdout.write(resources.files("lilproof").joinpath("guide.md").read_text("utf-8"))
+        return 0
+    return _check(args.paths, frozen=args.frozen, prune=args.prune)
+
+
+def _check(paths: list[Path], *, frozen: bool, prune: bool) -> int:
+    failed = 0
+    for path in _modules(paths):
+        try:
+            _import(path)
+        except Exception:  # noqa: BLE001 (any error importing a user's module)
+            print(f"lilproof: cannot import {path}:", file=sys.stderr)
+            traceback.print_exc()
+            failed += 1
+    return prove_all(_prove.registered(), frozen=frozen, prune=prune, failed=failed)
+
+
+def prove_all(proofs: list[_prove.Proof], *, frozen: bool, prune: bool, failed: int = 0) -> int:
+    """Prove each of `proofs`, printing failures; then list (or with `prune`,
+    delete) the records of their modules that no proof used. Returns the exit
+    status: 1 if anything (including the `failed` already counted) failed."""
+    proved = []
+    for proof in proofs:
+        try:
+            proved.append((proof, _prove.run(proof, frozen=frozen)))
+        except (_prove.ProofError, Unsupported, LeanNotFound) as e:
+            print(e, file=sys.stderr)
+            failed += 1
+    if failed and prune:
+        print("lilproof: a proof failed, so no records were pruned", file=sys.stderr)
+    unused = _prove.unused_records(proved) if not failed else []
+    if prune:
+        for record in unused:
+            record.unlink()
+            print(f"lilproof: deleted unused record {record}", file=sys.stderr)
+    elif unused:
+        print(
+            "lilproof: records no proof used (delete them, or run `lilproof check --prune`):",
+            *unused,
+            sep="\n  ",
+            file=sys.stderr,
+        )
+    print(f"lilproof: {len(proved)} proved, {failed} failed", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _modules(paths: list[Path]) -> list[Path]:
+    """The `.py` files under `paths` that register proofs, in order."""
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            candidates = sorted(
+                p
+                for p in path.rglob("*.py")
+                if not any(
+                    part.startswith(".") or part in _SKIP for part in p.relative_to(path).parts
+                )
+            )
+        else:
+            candidates = [path]
+        files += [p for p in candidates if _PROVES.search(p.read_text(encoding="utf-8"))]
+    return files
+
+
+def _import(path: Path) -> None:
+    """Import `path` under its dotted name: its package parents (directories with
+    `__init__.py`) are part of the name, and the directory above them goes on
+    `sys.path`, as running from there would."""
+    path = path.resolve()
+    parts = [] if path.name == "__init__.py" else [path.stem]
+    root = path.parent
+    while (root / "__init__.py").exists():
+        parts.insert(0, root.name)
+        root = root.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    importlib.import_module(".".join(parts))

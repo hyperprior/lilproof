@@ -9,10 +9,20 @@ def clamp_bounds(lo: int, hi: int, x: int) -> bool:
 @prove(clamp_bounds)
 def clamp(lo: int, hi: int, x: int) -> int:
     return max(lo, min(hi, x))
+
+`lilproof check` proves it at build time; importing the module does no proof work.
 """
 
 from ._lean import LeanNotFound
-from ._prove import PreconditionError, ProofError, prove, requires, theorem, to_lean
+from ._prove import (
+    PreconditionError,
+    ProofError,
+    check,
+    prove,
+    requires,
+    theorem,
+    to_lean,
+)
 from ._translate import Unsupported, implies
 
 __all__ = [
@@ -20,6 +30,7 @@ __all__ = [
     "PreconditionError",
     "ProofError",
     "Unsupported",
+    "check",
     "implies",
     "prove",
     "requires",

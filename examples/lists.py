@@ -2,7 +2,7 @@
 values into a range, proved for every list, not the ones a test tries. The
 third theorem needs induction over `xs`, which the default proof tries."""
 
-from lilproof import ProofError, implies, prove, theorem
+from lilproof import ProofError, check, implies, prove, theorem
 
 
 @theorem
@@ -39,6 +39,6 @@ def largest_is_an_element(xs: list[int]) -> bool:
 if __name__ == "__main__":
     print(clip([-5, 3, 12], 0, 10))  # [0, 3, 10]
     try:
-        prove(largest_is_an_element)(largest)
+        check(prove(largest_is_an_element)(largest), largest_is_an_element)
     except ProofError as e:
         print(e)  # ... largest_is_an_element(xs=[]) raises ValueError

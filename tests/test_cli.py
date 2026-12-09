@@ -1,13 +1,21 @@
 """The `lilproof` command."""
 
-import importlib.util
 import re
-import sys
 from pathlib import Path
 
 from conftest import needs_lean
 
 from lilproof._cli import main
+
+TOOLCHAIN = (Path(__file__).parent.parent / "lean-toolchain").read_text()
+
+
+def module(directory: Path, name: str, source: str) -> Path:
+    """Write a module; Lean runs beside it, so pin the release there too."""
+    (directory / "lean-toolchain").write_text(TOOLCHAIN)
+    path = directory / f"{name}.py"
+    path.write_text(source)
+    return path
 
 
 def guide(capsys) -> str:
@@ -16,17 +24,35 @@ def guide(capsys) -> str:
 
 
 @needs_lean
-def test_guide_example_proves(capsys, tmp_path, monkeypatch):
-    """The guide's complete example is a module whose theorems Lean proves."""
+def test_check_proves_the_guide_example(capsys, tmp_path, records):
+    """The guide's complete example proves, and a frozen check then finds every record."""
     example = re.search(r"```python\n(.*?)```", guide(capsys), re.DOTALL)[1]
-    path = tmp_path / "guide_example.py"
-    path.write_text(example)
-    # Lean runs beside the module; elan finds the release in a `lean-toolchain` there.
-    toolchain = Path(__file__).parent.parent / "lean-toolchain"
-    (tmp_path / "lean-toolchain").write_text(toolchain.read_text())
-    monkeypatch.setenv("LILPROOF_DIR", str(tmp_path / ".lilproof"))
-    spec = importlib.util.spec_from_file_location("guide_example", path)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "guide_example", module)
-    spec.loader.exec_module(module)
-    assert len(list((tmp_path / ".lilproof").glob("*.lean"))) == 2
+    project = tmp_path / "project"
+    project.mkdir()
+    module(project, "guide_example", example)
+
+    assert main(["check", str(project)]) == 0
+    assert len(list(records.glob("guide_example.*.lean"))) == 2
+    assert main(["check", "--frozen", str(project)]) == 0
+    assert "lilproof: 2 proved, 0 failed" in capsys.readouterr().err
+
+
+@needs_lean
+def test_check_fails_on_a_false_theorem(capsys, tmp_path):
+    source = (
+        "from lilproof import prove, theorem\n\n\n"
+        "@theorem\ndef small(x: int) -> bool:\n    return double(x) < 10\n\n\n"
+        "@prove(small)\ndef double(x: int) -> int:\n    return 2 * x\n"
+    )
+    path = module(tmp_path, "false_claim", source)
+
+    assert main(["check", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "small: false: small(x=" in err
+    assert "lilproof: 0 proved, 1 failed" in err
+
+
+def test_check_reports_modules_that_cannot_be_imported(capsys, tmp_path):
+    path = module(tmp_path, "broken", "from lilproof import prove\nprove(\n")
+    assert main(["check", str(path)]) == 1
+    assert f"cannot import {path}" in capsys.readouterr().err

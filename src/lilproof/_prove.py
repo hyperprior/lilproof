@@ -1,8 +1,9 @@
-"""The `@prove` decorator, proof records and counterexample search."""
+"""`@theorem`, `@prove` and `@requires`, proving registered proofs, proof records and
+counterexample search."""
 
 from __future__ import annotations
 
-import atexit
+import dataclasses
 import fractions
 import functools
 import hashlib
@@ -12,7 +13,6 @@ import math
 import os
 import random
 import re
-import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
@@ -101,29 +101,67 @@ def to_lean(
     return translate(func, theorem, tactic).standalone
 
 
+@dataclasses.dataclass(frozen=True)
+class Proof:
+    """A `@prove(theorem, tactic=tactic)` on `func`, proved by `lilproof check`."""
+
+    func: Callable[..., object]
+    theorem: Callable[..., bool]
+    tactic: str | None
+
+
+# Every `@prove` this process has run, in order.
+_registry: list[Proof] = []
+
+
 def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callable[[F], F]:
-    """Have Lean prove that `theorem`, a function decorated with `@theorem`,
-    returns True for every argument.
+    """Claim that `theorem`, a function decorated with `@theorem`, returns True for
+    every argument; `lilproof check` has Lean prove it.
 
-    Both functions, and every function they call, are translated to Lean when
-    the decorator runs. The decorated function is returned unchanged.
-    `tactic` replaces the default proof, `grind` told to unfold every
-    translated `int` function. Its indentation is cleaned like a docstring's.
-
-    A proof is recorded in a `.lilproof/` directory beside the module, and
-    reused while the generated Lean is unchanged, so only whoever changes a
-    proof needs Lean. With `LILPROOF=check` (for CI) every proof is rerun in
-    Lean and must also be recorded. With `LILPROOF=prune`, records no proof
-    used are deleted when the interpreter exits.
+    At runtime this only registers the claim: the decorated function is
+    returned unchanged, and nothing is translated, proved or read from disk.
+    `tactic` replaces the default proof, `grind` told to unfold every translated
+    function. Its indentation is cleaned like a docstring's.
     """
     _require_theorem(theorem)
 
     def decorator(func: F) -> F:
-        program = translate(func, theorem, tactic)
-        _check(program, func, theorem)
+        proof = Proof(func, theorem, tactic)
+        if proof not in _registry:
+            _registry.append(proof)
         return func
 
     return decorator
+
+
+def registered() -> list[Proof]:
+    """Every proof registered so far, in order."""
+    return list(_registry)
+
+
+def check(func: Callable[..., object], *theorems: Callable[..., bool]) -> None:
+    """Prove now what `@prove` claims about `func` (only `theorems`, if given), as
+    `lilproof check` does: reuse a matching record, else run Lean and record the
+    proof. Raises `ProofError` for the first failure, `Unsupported` for code
+    outside the translatable subset."""
+    target = inspect.unwrap(func)
+    proofs = [
+        p
+        for p in _registry
+        if inspect.unwrap(p.func) is target and (not theorems or p.theorem in theorems)
+    ]
+    if not proofs:
+        name = getattr(func, "__qualname__", repr(func))
+        raise ValueError(f"no @prove registered for {name} with those theorems")
+    for p in proofs:
+        run(p, frozen=False)
+
+
+def run(proof: Proof, *, frozen: bool) -> Path:
+    """Prove `proof`, reusing its record, or always running Lean when `frozen`
+    (then the proof must also be recorded). Returns the record's path."""
+    program = translate(proof.func, proof.theorem, proof.tactic)
+    return _prove_or_reuse(program, proof.func, proof.theorem, check=frozen)
 
 
 class PreconditionError(ValueError):
@@ -151,20 +189,6 @@ def requires(predicate: Callable[..., bool]) -> Callable[[F], F]:
         return checked  # type: ignore[return-value]
 
     return decorator
-
-
-def _check(program: Program, func: types.FunctionType, theorem: types.FunctionType) -> None:
-    mode = os.environ.get("LILPROOF")
-    if mode not in ("check", "prune"):
-        _prove_or_reuse(program, func, theorem, check=False)
-        return
-    try:
-        record = _prove_or_reuse(program, func, theorem, check=mode == "check")
-    except BaseException:
-        _usage.failed = True
-        raise
-    _usage.used.add(record.resolve())
-    _usage.modules.add((record.parent.resolve(), _module(func).stem))
 
 
 def _prove_or_reuse(
@@ -202,7 +226,7 @@ def _prove_or_reuse(
         if not recorded:
             raise ProofError(
                 f"{program.origin}: proved, but the proof is not recorded in {record.parent}; "
-                "run without LILPROOF=check and commit the record",
+                "run `lilproof check` without --frozen and commit the record",
                 program=program,
             )
         return record
@@ -276,53 +300,18 @@ def _version_note(record: Path, source: str, version: str) -> str | None:
     return None
 
 
-class _Usage:
-    """What `LILPROOF=check` and `LILPROOF=prune` saw in this process."""
-
-    def __init__(self) -> None:
-        self.used: set[Path] = set()  # resolved paths of every record used or written
-        self.modules: set[tuple[Path, str]] = set()  # (record directory, module stem)
-        self.failed = False  # a proof failed, so some records may not have been reached
-
-
-_usage = _Usage()
-
-
-def _report_unused() -> None:
-    """At exit, the records of modules that ran proofs in this process that no
-    proof used: `LILPROOF=prune` deletes them, `LILPROOF=check` lists them.
-
-    Only those modules' records are considered, so a process proving one
-    module never touches the records of another sharing the directory."""
-    mode = os.environ.get("LILPROOF")
-    used, modules, failed = _usage.used, _usage.modules, _usage.failed
-    _usage.__init__()
-    if mode not in ("check", "prune") or not used:
-        return
-    if failed:
-        if mode == "prune":
-            print("lilproof: a proof failed, so no records were pruned", file=sys.stderr)
-        return
-    unused = sorted(
+def unused_records(proved: list[tuple[Proof, Path]]) -> list[Path]:
+    """The records no proof used, among those of the modules whose proofs were
+    checked: `(proof, record)` pairs. Only those modules' records are considered,
+    so checking one module never touches another's in a shared directory."""
+    used = {record.resolve() for _, record in proved}
+    modules = {(record.parent, _module(p.func).stem) for p, record in proved}
+    return sorted(
         p
         for directory, module in modules
         for p in directory.glob(f"{module}.*.lean")
         if p.resolve() not in used
     )
-    if mode == "prune":
-        for p in unused:
-            p.unlink()
-            print(f"lilproof: deleted unused record {p}", file=sys.stderr)
-    elif unused:
-        print(
-            "lilproof: records no proof used (delete them, or rerun with LILPROOF=prune):",
-            *unused,
-            sep="\n  ",
-            file=sys.stderr,
-        )
-
-
-atexit.register(_report_unused)
 
 
 def _failure(
