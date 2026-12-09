@@ -112,7 +112,7 @@ of those, built from:
 | `list[int]`, `list[int \| None]`, lists of records or tuples; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
 | `tuple[int, bool, …]` (fixed size): `(a, b)`, `t[0]` (literal index), `a, b = …`, `==`, `x in (a, b)` | products `A × B`, projections |
 | `Fraction(a, b)`, `Fraction(a)`; `+ - * /`, `//`, `%`, `**`, comparisons, `abs`, `.numerator`, `.denominator`, with ints mixed in; `sum(xs, Fraction(0))` | `Rat`, ints cast into it |
-| `str`: literals, `+`, `==`, `<` (by code point), `len`, `s[i]`, `s[a:b]`, `a in s` (substring), `s.startswith(t)`, `s.endswith(t)`, `for c in s` | a `List Char` (code points) |
+| `str`: literals, `+`, `==`, `<` (by code point), `len`, `s[i]`, `s[a:b]`, `a in s` (substring), `s.startswith(t)`, `s.endswith(t)`, `s.split(sep)` (raises `ValueError` for `""`), `s.strip(chars)` and `lstrip`/`rstrip`, `sep.join(strs)`, `for c in s` | a `List Char` (code points) |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
 | `min(xs)`, `max(xs)` (of ints or Fractions) | `List.min?`, `List.max?` |

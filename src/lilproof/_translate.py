@@ -368,6 +368,23 @@ def «lilproof'infix» (a b : List Char) : Bool :=
   match b with
   | [] => a.isEmpty
   | c :: t => a.isPrefixOf (c :: t) || «lilproof'infix» a t
+-- `s.split(sep)` for a non-empty `sep` (Python raises on an empty one): the
+-- pieces between non-overlapping occurrences, left to right. Each step eats a
+-- character, so `s.length + 1` steps suffice.
+def «lilproof'split» (s sep : List Char) : List (List Char) :=
+  go (s.length + 1) s []
+where
+  go : Nat → List Char → List Char → List (List Char)
+  | 0, _, acc => [acc.reverse]
+  | fuel + 1, s, acc =>
+    if sep ≠ [] ∧ sep.isPrefixOf s then acc.reverse :: go fuel (s.drop sep.length) []
+    else match s with
+      | [] => [acc.reverse]
+      | c :: t => go fuel t (c :: acc)
+-- `s.lstrip(chars)` / `s.rstrip(chars)`: drop the characters in `chars` from one end.
+def «lilproof'lstrip» (s chars : List Char) : List Char := s.dropWhile (fun c => chars.contains c)
+def «lilproof'rstrip» (s chars : List Char) : List Char :=
+  (s.reverse.dropWhile (fun c => chars.contains c)).reverse
 -- `xs[xs.index(x)] == x`, once `ok` has made sure `x in xs`.
 theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited α] (xs : List α)
     (x : α) : x ∈ xs → «lilproof'get» xs (Int.ofNat (List.idxOf x xs)) = x := by
@@ -830,8 +847,8 @@ class _Translator:
                     self.partials[fn.obj] = True  # a zero divisor, an IndexError, a None
                     break
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                    if node.func.attr == "index":
-                        self.partials[fn.obj] = True  # ValueError when absent
+                    if node.func.attr in ("index", "split"):
+                        self.partials[fn.obj] = True  # ValueError: absent, or an empty separator
                         break
                     continue
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
@@ -1345,6 +1362,8 @@ class _Translator:
                 if method == "index":
                     xs, item = self.method_operands(fn, node, env)
                     absent = f"({item} ∈ {xs})"
+                elif method == "split" and self.expr(fn, v, env)[1] == STR:
+                    absent = f"({self.expect(fn, x, env, STR)} ≠ [])"
                 return _conj(self.ok(fn, v, env), self.ok(fn, x, env), absent)
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords):
                 # Every argument is evaluated, `implies`'s included.
@@ -1700,6 +1719,29 @@ class _Translator:
                 if attr not in fields:
                     raise self.fail(fn, node, "only a record's fields can be read")
                 return _from_value(f"({typ}.{lean_name(attr)} {code})", fields[attr])
+            case ast.Call(
+                func=ast.Attribute(value=v, attr="split" | "strip" | "lstrip" | "rstrip" as method),
+                args=[x],
+                keywords=[],
+            ) if self.expr(fn, v, env)[1] == STR:
+                # With an explicit argument only: without one they split and strip
+                # Unicode whitespace, which Lean's tables do not match.
+                s, arg = self.expr(fn, v, env)[0], self.expect(fn, x, env, STR)
+                if method == "split":
+                    self.helpers.add("«lilproof'split»")
+                    return f"(«lilproof'split» {s} {arg})", _list(STR)
+                self.helpers.update(("«lilproof'lstrip»", "«lilproof'rstrip»"))
+                left = f"(«lilproof'lstrip» {s} {arg})" if method != "rstrip" else s
+                if method == "lstrip":
+                    return left, STR
+                return f"(«lilproof'rstrip» {left} {arg})", STR
+            case ast.Call(func=ast.Attribute(value=v, attr="join"), args=[x], keywords=[]) if (
+                self.expr(fn, v, env)[1] == STR
+            ):
+                parts, elem = self.items(fn, x, env)
+                if elem != STR:
+                    raise self.fail(fn, node, f"join needs strs, not {_python(elem)}s")
+                return f"(List.intercalate {self.expr(fn, v, env)[0]} {parts})", STR
             case ast.Call(
                 func=ast.Attribute(value=v, attr="startswith" | "endswith" as method),
                 args=[x],

@@ -281,7 +281,14 @@ class Generator:
         r = self.rng
         if depth <= 0 or r.random() < 0.35:
             return r.choice([STR, STR, '""', '"a"', '"ab"', '"é"', '"b a"'])
-        match r.choice(["concat", "slice", "index", "ifexp"]):
+        match r.choice(["concat", "slice", "index", "ifexp", "strip", "join"]):
+            case "strip":
+                method = r.choice(["strip", "lstrip", "rstrip"])
+                chars = r.choice(['" a"', '"é"', STR])
+                return f"{self.str_expr(names, depth - 1)}.{method}({chars})"
+            case "join":  # `split` raises ValueError for an empty separator
+                parts = f"{self.str_expr(names, depth - 1)}.split({self.str_expr(names, 0)})"
+                return f"{self.str_expr(names, 0)}.join({parts})"
             case "concat":
                 return f"({self.str_expr(names, depth - 1)} + {self.str_expr(names, depth - 1)})"
             case "slice":

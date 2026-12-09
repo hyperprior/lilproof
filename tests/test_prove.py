@@ -355,6 +355,14 @@ def facts() -> bool:
         and [c for c in "abc"] == ["a", "b", "c"]
         and "abc".endswith("bc")
         and ["a", "b"].index("b") == 1
+        and "a,,b".split(",") == ["a", "", "b"]  # noqa: SIM905 (facts exercise split)
+        and "".split(",") == [""]  # noqa: SIM905
+        and "ababa".split("ab") == ["", "", "a"]  # noqa: SIM905
+        and "  x y ".strip(" ") == "x y"
+        and "xxay".lstrip("x") == "ay"
+        and "ayxx".rstrip("x") == "ay"
+        and ",".join(["a", "b"]) == "a,b"  # noqa: FLY002 (facts exercise join)
+        and "-".join("ab") == "a-b"
     )
 
 
@@ -443,10 +451,20 @@ def first_char_is_one_char(s: str) -> bool:
     return len(first_char(s)) == 1
 
 
+def fields(line: str, sep: str) -> list[str]:
+    return line.split(sep)
+
+
+def split_then_join(line: str, sep: str) -> bool:
+    return sep.join(fields(line, sep)) == line
+
+
 def test_strs():
     prove(never_longer)(strip_prefix)
     with pytest.raises(ProofError, match=r"first_char_is_one_char\(s=''\) raises IndexError"):
         prove(first_char_is_one_char)(first_char)
+    with pytest.raises(ProofError, match=r"sep=''\) raises ValueError"):
+        prove(split_then_join)(fields)
 
 
 def test_loop_invariants():
