@@ -223,3 +223,8 @@ stand in for a proof until `LILPROOF=check` reruns it.
 
 Inspired by [inlean](https://github.com/shergin/inlean), which goes the other way: Lean in
 Rust, compiled to Rust.
+
+## Development
+
+`devenv shell` gives a pinned Python, ruff, pytest and Lean; see
+[CONTRIBUTING.md](CONTRIBUTING.md) for setup, the test suites, and what a new construct needs.

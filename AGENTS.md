@@ -29,7 +29,8 @@ Lean's kernel prove the theorem for all inputs.
 ## Commands
 
 `devenv shell` gives Python with the synced venv, ruff, and elan running the Lean release
-pinned in `lean-toolchain` (installed on first use). Inside it:
+pinned in `lean-toolchain` (installed on first use); `CONTRIBUTING.md` is the human-facing
+version of this section. Inside it:
 
 ```sh
 pytest -q             # needs Lean for test_prove.py, test_examples.py, test_fuzz.py
@@ -52,7 +53,8 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
 - Every newly supported construct gets a concrete-value case in `facts()` in
   `tests/test_prove.py`, proved by `decide`, and a production in `tests/test_fuzz.py`'s
   `Generator`, so Lean and Python must agree on it. After changing the translator, run
-  the fuzz test with several other `SEED`s locally.
+  the fuzz test with several other seeds locally (`LILPROOF_FUZZ_SEED=7 pytest -q
+  tests/test_fuzz.py`).
 - A construct that can raise in Python (`//`/`%` by a non-positive-literal, `xs[i]`,
   `min`/`max` of a list) must say when it raises in `_Translator.ok` and count in
   `_Translator.partial`, so the function gets an `«f'ok»` def and theorems must prove they

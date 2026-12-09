@@ -4,6 +4,7 @@ from their translations. One Lean file checks them all."""
 
 import importlib.util
 import inspect
+import os
 import random
 import sys
 import textwrap
@@ -16,7 +17,7 @@ from conftest import needs_lean
 from lilproof import _lean
 from lilproof._translate import _HEADER, NAMESPACE, translate
 
-SEED = 0
+SEED = int(os.environ.get("LILPROOF_FUZZ_SEED", "0"))  # CI runs 0; try others locally
 FUNCTIONS = 100
 INPUTS_PER_FUNCTION = 3
 PARAMS = ("x", "y", "z")  # ints
