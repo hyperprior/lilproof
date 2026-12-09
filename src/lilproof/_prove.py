@@ -398,7 +398,7 @@ def _probes(typ: str) -> tuple[object, ...]:
     """Sample values of `typ`. Lists are tuples here, so a probe can be reused;
     `_fresh` turns one into the value passed."""
     if isinstance(typ, _Record):
-        return _combinations([_probes(t) for _, t in typ.fields])
+        return _combinations([_probes(t) + _boundaries(typ, n) for n, t in typ.fields])
     if isinstance(typ, _TupleOf):
         return _combinations([_probes(t) for t in typ.items])
     if isinstance(typ, _ListOf) and typ != LIST:
@@ -413,6 +413,27 @@ def _probes(typ: str) -> tuple[object, ...]:
         FRAC: _FRACTION_PROBES,
         STR: _STR_PROBES,
     }[typ]
+
+
+def _boundaries(rec: _Record, name: str) -> tuple[object, ...]:
+    """Probes of field `name` at its constraints' edges, where a theorem that
+    leans on a constraint is most often false: `0` and `1` for `ge=0`, a
+    `Literal`'s values, the shortest string or list allowed."""
+    out: list[object] = []
+    for field, kind, v in rec.constraints:
+        if field != name:
+            continue
+        if kind == "in":
+            out += v
+        elif kind == "min_len":
+            out.append("a" * v if dict(rec.fields)[name] == STR else (0,) * v)
+        elif kind in ("ge", "le"):
+            out += [v, v + 1 if kind == "ge" else v - 1]
+        elif kind in ("gt", "lt"):
+            out.append(v + 1 if kind == "gt" else v - 1)
+    if dict(rec.fields)[name] == FRAC:  # a strict model takes no int for a Fraction
+        out = [fractions.Fraction(x) for x in out]
+    return tuple(out)
 
 
 def _combinations(pools: list[tuple[object, ...]]) -> tuple[tuple[object, ...], ...]:
@@ -452,7 +473,10 @@ def _counterexample(
         pools = [wide if p is _INT_PROBES else p for p in probes]
         inputs = (tuple(rng.choice(pool) for pool in pools) for _ in range(_BUDGET))
     for args in inputs:
-        args = tuple(_fresh(a, t) for a, (_, t) in zip(args, params))
+        try:
+            args = tuple(_fresh(a, t) for a, (_, t) in zip(args, params))
+        except ValueError:  # pydantic's ValidationError: no model has these fields
+            continue
         try:
             holds = runnable(*args)
         except (ZeroDivisionError, IndexError, ValueError, TypeError, AssertionError) as e:

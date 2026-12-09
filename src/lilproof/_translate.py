@@ -18,6 +18,7 @@ import hashlib
 import inspect
 import itertools
 import linecache
+import sys
 import textwrap
 import types
 import typing
@@ -88,12 +89,15 @@ _NONE = "(none : Option Int)"
 
 
 class _Record(str):
-    """A frozen dataclass or NamedTuple, as a type: the name of its Lean
-    `structure`, which also carries its class and `(field, type)`s."""
+    """A frozen dataclass, NamedTuple or pydantic model, as a type: the name of
+    its Lean `structure`, which also carries its class and `(field, type)`s, and
+    a model's field constraints `(field, kind, value)` (kind `ge`, `gt`, `le`,
+    `lt`, `min_len`, `max_len`, or `in` for a `Literal`'s values)."""
 
     cls: type
     fields: tuple[tuple[str, str], ...]
     origin: Origin
+    constraints: tuple[tuple[str, str, object], ...] = ()
 
 
 def _lean_type(typ: str) -> str:
@@ -439,6 +443,22 @@ theorem «lilproof'rat_le_div» (a n m : Rat) : 0 < n → n * m ≤ a → m ≤ 
   apply Rat.le_of_mul_le_mul_right (c := n) _ h1
   rw [e]; grind
 grind_pattern «lilproof'rat_le_div» => a / n, n * m
+-- `Fraction(a, b)` of ints against an int `c`, from `a <= c * b` (`grind` does not carry
+-- an int inequality over to the casts).
+theorem «lilproof'int_div_le» (a b c : Int) :
+    0 < b → a ≤ c * b → ((a : Int) : Rat) / ((b : Int) : Rat) ≤ ((c : Int) : Rat) := by
+  intro h1 h2
+  have hb : (0 : Rat) < ((b : Int) : Rat) := by exact_mod_cast h1
+  have h3 : ((a : Int) : Rat) ≤ ((c : Int) : Rat) * ((b : Int) : Rat) := by exact_mod_cast h2
+  exact «lilproof'rat_div_le» _ _ _ hb (by grind)
+grind_pattern «lilproof'int_div_le» => ((a : Int) : Rat) / ((b : Int) : Rat), c * b
+theorem «lilproof'int_le_div» (a b c : Int) :
+    0 < b → c * b ≤ a → ((c : Int) : Rat) ≤ ((a : Int) : Rat) / ((b : Int) : Rat) := by
+  intro h1 h2
+  have hb : (0 : Rat) < ((b : Int) : Rat) := by exact_mod_cast h1
+  have h3 : ((c : Int) : Rat) * ((b : Int) : Rat) ≤ ((a : Int) : Rat) := by exact_mod_cast h2
+  exact «lilproof'rat_le_div» _ _ _ hb (by grind)
+grind_pattern «lilproof'int_le_div» => ((a : Int) : Rat) / ((b : Int) : Rat), c * b
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -555,6 +575,11 @@ theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited 
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
   exact List.getElem_idxOf hlt
 grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs ((List.idxOf x xs : Nat) : Int)
+-- The head of a list is in it: what makes a fact about every member (a model's
+-- constraints, say) apply to the head in an induction step.
+theorem «lilproof'mem_cons_self» {{α : Type}} (a : α) (t : List α) : a ∈ a :: t :=
+  List.mem_cons_self
+grind_pattern «lilproof'mem_cons_self» => a :: t
 -- `xs[i]` in range is an element of `xs`; `[f(x) for x in xs][i]` is `f(xs[i])`;
 -- `xs.index(x)` of a member is in range.
 theorem «lilproof'get_mem» {{α : Type}} [Inhabited α] (xs : List α) (i : Int) :
@@ -799,13 +824,27 @@ def _runtime_type(t: object) -> str | None:
         return _tuple_type([_runtime_type(a) for a in args])
     if origin in (typing.Union, types.UnionType) and set(args) == {int, type(None)}:
         return OPT
-    if isinstance(t, type) and (dataclasses.is_dataclass(t) or _is_named_tuple(t)):
+    if isinstance(t, type) and (
+        dataclasses.is_dataclass(t) or _is_named_tuple(t) or _pydantic_model(t)
+    ):
         return _record(t)
     return None
 
 
 def _is_named_tuple(cls: type) -> bool:
     return cls.__bases__ == (tuple,) and hasattr(cls, "_fields")
+
+
+def _pydantic_model(t: object) -> bool:
+    """Whether `t` is a pydantic model class (pydantic is looked up, never imported)."""
+    base = getattr(sys.modules.get("pydantic"), "BaseModel", None)
+    return base is not None and isinstance(t, type) and issubclass(t, base) and t is not base
+
+
+def _constrained(callee: object) -> bool:
+    """Whether calling `callee` builds a pydantic model whose constraints may fail
+    (a model's fields that are models are not validated again)."""
+    return _pydantic_model(callee) and bool(_record(callee).constraints)
 
 
 _BUILDING: set[type] = set()  # records whose fields are being read, to reject recursion
@@ -815,13 +854,16 @@ _BUILDING: set[type] = set()  # records whose fields are being read, to reject r
 def _record(cls: type) -> _Record:
     """`cls` as a record type, if Python's meaning of it is plain data: a
     frozen dataclass or a NamedTuple, whose body only declares fields (no
-    defaults, methods or properties), with no base class but its own kind's."""
+    defaults, methods or properties), with no base class but its own kind's;
+    or a pydantic model (`_model`)."""
     try:
         lines, first = inspect.getsourcelines(cls)
         file = inspect.getsourcefile(cls) or "<unknown>"
     except (OSError, TypeError) as e:
         raise Unsupported(f"{cls.__qualname__}: cannot read its source ({e})") from None
     origin = Origin(file, first, cls.__qualname__)
+    if _pydantic_model(cls):
+        return _model(cls, origin, ast.parse(textwrap.dedent("".join(lines))).body[0])
     params = getattr(cls, "__dataclass_params__", None)
     if dataclasses.is_dataclass(cls):
         if not (params.frozen and params.eq) or cls.__bases__ != (object,):
@@ -833,7 +875,9 @@ def _record(cls: type) -> _Record:
     elif _is_named_tuple(cls):
         names = list(cls._fields)
     else:
-        raise Unsupported(f"{origin}: only frozen dataclasses and NamedTuples can be records")
+        raise Unsupported(
+            f"{origin}: only frozen dataclasses, NamedTuples and pydantic models can be records"
+        )
     node = ast.parse(textwrap.dedent("".join(lines))).body[0]
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
@@ -870,6 +914,114 @@ def _record(cls: type) -> _Record:
     return rec
 
 
+_MODEL_CONFIG = {"frozen", "strict", "extra", "title"}
+_BOUNDS = {"Ge": "ge", "Gt": "gt", "Le": "le", "Lt": "lt"}
+_LENGTHS = {"MinLen": ("min_len", "min_length"), "MaxLen": ("max_len", "max_length")}
+
+
+def _model(cls: type, origin: Origin, node: ast.ClassDef) -> _Record:
+    """A pydantic model as a record whose fields' constraints hold for every
+    validated instance. Frozen, so they keep holding; strict, so a field holds
+    exactly its annotated type (no coercion: an int is no Fraction); no
+    validators or other config, which could change or reject values in ways
+    the constraints do not say. Its body only declares fields (with `Field(...)`
+    constraints, no defaults or aliases) and `model_config`."""
+    config = cls.model_config
+    found = cls.__pydantic_decorators__
+    validators = (found.validators, found.field_validators, found.root_validators)
+    if (
+        cls.__bases__ != (sys.modules["pydantic"].BaseModel,)
+        or not set(config) <= _MODEL_CONFIG
+        or config.get("frozen") is not True
+        or config.get("strict") is not True
+        or config.get("extra", "ignore") not in ("ignore", "forbid")
+        or any(validators)
+        or found.model_validators
+    ):
+        raise Unsupported(
+            f"{origin}: a pydantic model is a record only with "
+            "`model_config = ConfigDict(frozen=True, strict=True)`, `BaseModel` as its only "
+            "base, and no validators"
+        )
+    body = node.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]  # docstring
+    declared = []
+    for s in body:
+        match s:
+            case ast.Assign(targets=[ast.Name(id="model_config")]):
+                continue
+            case ast.AnnAssign(target=ast.Name(id=n), value=None | ast.Call()):
+                declared.append(n)
+            case _:
+                declared.append(None)
+    if declared != list(cls.model_fields):
+        raise Unsupported(
+            f"{origin}: a model's body may only declare fields (`name: type` or "
+            "`name: type = Field(...)`) and `model_config`"
+        )
+    if cls in _BUILDING:
+        raise Unsupported(f"{origin}: a record cannot contain itself")
+    _BUILDING.add(cls)
+    try:
+        fields, constraints = [], []
+        for n, info in cls.model_fields.items():
+            if not info.is_required() or info.alias or info.validation_alias:
+                raise Unsupported(f"{origin}: field `{n}`: a default or an alias is not supported")
+            typ, values = _model_field_type(info.annotation)
+            if typ is None:
+                raise Unsupported(
+                    f"{origin}: field `{n}` must be `int`, `bool`, `str`, `Fraction`, "
+                    "`int | None`, a `Literal` of strs or of ints, a list of those, or a model"
+                )
+            if values:
+                constraints.append((n, "in", values))
+            constraints += [c for m in info.metadata if (c := _constraint(origin, n, typ, m))]
+            fields.append((n, typ))
+    finally:
+        _BUILDING.discard(cls)
+    rec = _Record(lean_name(cls.__name__))
+    rec.cls, rec.fields, rec.origin = cls, tuple(fields), origin
+    rec.constraints = tuple(constraints)
+    return rec
+
+
+def _model_field_type(t: object) -> tuple[str | None, tuple[object, ...]]:
+    """A model field's type, and the values a `Literal` allows (else empty)."""
+    if typing.get_origin(t) is typing.Literal:
+        values = typing.get_args(t)
+        for typ, kind in ((STR, str), (INT, int)):
+            if values and all(type(v) is kind for v in values):
+                return typ, values
+        return None, ()
+    typ = _runtime_type(t)
+    elem = typ.elem if isinstance(typ, _ListOf) else typ
+    plain = elem in (INT, PROP, STR, FRAC) or typ == OPT
+    if plain or (isinstance(elem, _Record) and _pydantic_model(elem.cls)):
+        return typ, ()
+    return None, ()
+
+
+def _constraint(origin: Origin, name: str, typ: str, m: object) -> tuple[str, str, object] | None:
+    """A field's constraint (`Field(ge=0)` and the like) as `(field, kind, value)`;
+    None for `strict=True`, which the model's config already says."""
+    kind, module = type(m).__name__, type(m).__module__
+    if module == "annotated_types" and kind in _BOUNDS and typ in (INT, FRAC):
+        value = getattr(m, _BOUNDS[kind])
+        if type(value) is int or (typ == FRAC and type(value) is fractions.Fraction):
+            return name, _BOUNDS[kind], value
+    elif (
+        module == "annotated_types"
+        and kind in _LENGTHS
+        and (typ == STR or isinstance(typ, _ListOf))
+    ):
+        short, attr = _LENGTHS[kind]
+        return name, short, getattr(m, attr)
+    elif module == "pydantic.types" and kind == "Strict" and m.strict is True:
+        return None
+    raise Unsupported(f"{origin}: field `{name}`: the constraint {m!r} is not supported")
+
+
 _Env = dict[str, tuple[str, str]]  # Python name -> (Lean expression, type)
 
 
@@ -882,11 +1034,16 @@ def _returns(stmts: list[ast.stmt]) -> bool:
 
 
 def _str_literal(fn: _Function, node: ast.AST, s: str) -> str:
-    """A str literal as a Lean `List Char`: printable ASCII as `'c'`, the rest by code point."""
+    """A str literal as a Lean `List Char`."""
+    return _lean_str(_origin(fn.obj, node), s)
+
+
+def _lean_str(where: object, s: str) -> str:
+    """`s` as a Lean `List Char`: printable ASCII as `'c'`, the rest by code point."""
     chars = []
     for c in s:
         if 0xD800 <= ord(c) <= 0xDFFF:
-            raise Unsupported(f"{_origin(fn.obj, node)}: a lone surrogate is not a Lean `Char`")
+            raise Unsupported(f"{where}: a lone surrogate is not a Lean `Char`")
         chars.append(f"'{c}'" if " " <= c <= "~" and c not in "'\\" else f"(Char.ofNat {ord(c)})")
     return f"([{', '.join(chars)}] : List Char)"
 
@@ -994,6 +1151,7 @@ class _Translator:
         self.parsed: dict[types.FunctionType, _Function] = {}
         self.defs: dict[object, Declaration] = {}  # by function, or (function, "ok")
         self.def_names: list[str] = []  # Lean names of `defs`, for the default proof
+        self.valid: dict[type, str | None] = {}  # a record's `«R'valid»` (None: nothing to say)
         self.lean_names: dict[str, types.FunctionType] = {}
         self.stack: list[types.FunctionType] = []
         self.called_target = False
@@ -1052,6 +1210,66 @@ class _Translator:
             rec.origin,
             f"@[ext, grind ext] structure {rec} where{fields}\nderiving DecidableEq, Inhabited\n",
         )
+
+    def constraints(self, rec: _Record, value: Callable[[str], str]) -> list[str]:
+        """`rec`'s own field constraints (a pydantic model's), as Lean Props
+        about `value(field)`, each field's Lean value."""
+        types = dict(rec.fields)
+        out = []
+        for name, kind, v in rec.constraints:
+            x = value(name)
+            if kind == "in":
+                if types[name] == STR:
+                    items = ", ".join(_lean_str(rec.origin, s) for s in v)
+                    out.append(f"({x} ∈ ([{items}] : List (List Char)))")
+                else:
+                    out.append(f"({x} ∈ ([{', '.join(f'({i} : Int)' for i in v)}] : List Int))")
+                continue
+            if kind in ("min_len", "max_len"):
+                n, size = f"({v} : Int)", f"((List.length {x} : Nat) : Int)"
+                out.append(f"({n} ≤ {size})" if kind == "min_len" else f"({size} ≤ {n})")
+                continue
+            if types[name] == FRAC and v.denominator != 1:
+                bound = f"(({v.numerator} : Rat) / ({v.denominator} : Rat))"
+            else:
+                bound = f"({v} : {'Rat' if types[name] == FRAC else 'Int'})"
+            out.append(
+                {
+                    "ge": f"({bound} ≤ {x})",
+                    "gt": f"({bound} < {x})",
+                    "le": f"({x} ≤ {bound})",
+                    "lt": f"({x} < {bound})",
+                }[kind]
+            )
+        return out
+
+    def validity(self, typ: str, term: str) -> str | None:
+        """What every value `term` of `typ` satisfies beyond its Lean type: the
+        constraints of the pydantic models in it, checked when each was built.
+        None when there is nothing (a tuple's items are not looked into)."""
+        if isinstance(typ, _ListOf):
+            inner = self.validity(typ.elem, "«x'valid»")
+            return None if inner is None else f"(∀ «x'valid» ∈ {term}, {inner})"
+        if not isinstance(typ, _Record):
+            return None
+        if typ.cls not in self.valid:
+            self.structure(typ)
+
+            def field(n: str) -> str:
+                return f"({typ}.{lean_name(n)} «r»)"
+
+            parts = self.constraints(typ, field)
+            parts += [p for n, t in typ.fields if (p := self.validity(t, field(n)))]
+            name = lean_name(f"{typ.cls.__name__}'valid") if parts else None
+            if name:
+                body = " ∧ ".join(parts)
+                self.defs[(typ.cls, "valid")] = Declaration(
+                    typ.origin, f"def {name} («r» : {typ}) : Prop :=\n  {body}\n"
+                )
+                self.def_names.append(name)
+            self.valid[typ.cls] = name
+        name = self.valid[typ.cls]
+        return f"({name} {term})" if name else None
 
     def fail(self, fn: _Function, node: ast.AST, message: str) -> Unsupported:
         return Unsupported(f"{_origin(fn.obj, node)}: `{ast.unparse(node)}`: {message}")
@@ -1223,6 +1441,8 @@ class _Translator:
                         self.partials[fn.obj] = True  # ValueError on an empty list
                     elif callee is fractions.Fraction and len(node.args) == 2:
                         self.partials[fn.obj] = True  # ZeroDivisionError
+                    elif _constrained(callee):
+                        self.partials[fn.obj] = True  # pydantic's ValidationError
                     elif isinstance(callee, types.FunctionType) and callee is not implies:
                         f = self.function(callee)
                         self.partials[fn.obj] = f.returns == OPT or self.partial(f)
@@ -1769,6 +1989,11 @@ class _Translator:
                     parts.append(f"({self.items(fn, args[0], env)[0]} ≠ [])")  # else ValueError
                 if callee is fractions.Fraction and len(args) == 2:
                     parts.append(f"({self.number(fn, args[1], env, rat=True)} ≠ 0)")
+                if _constrained(callee):
+                    # pydantic raises ValidationError unless each constraint holds.
+                    rec = _runtime_type(callee)
+                    values = self.field_values(fn, node, rec, args, keywords, env)
+                    parts += self.constraints(rec, values.__getitem__)
                 if isinstance(callee, types.FunctionType) and callee is not implies:
                     f = self.function(callee)
                     if self.partial(f):
@@ -2308,12 +2533,31 @@ class _Translator:
         """`Rec(...)`: arguments matched to fields as Python's `__init__` or
         `__new__` would (records have no defaults, so each field gets one)."""
         self.structure(rec)
+        codes = self.field_values(fn, node, rec, args, keywords, env)
+        return (f"({rec}.mk {' '.join(codes.values())})" if codes else f"{rec}.mk"), rec
+
+    def field_values(
+        self,
+        fn: _Function,
+        node: ast.Call,
+        rec: _Record,
+        args: list[ast.expr],
+        keywords: list[ast.keyword],
+        env: _Env,
+    ) -> dict[str, str]:
+        """The Lean value each field of `Rec(...)` gets."""
         try:
             bound = inspect.signature(rec.cls).bind(*args, **{k.arg: k.value for k in keywords})
         except TypeError as e:
             raise self.fail(fn, node, f"does not match {rec.cls.__name__}'s fields: {e}") from None
-        codes = [_as_value(self.expect(fn, bound.arguments[n], env, t), t) for n, t in rec.fields]
-        return (f"({rec}.mk {' '.join(codes)})" if codes else f"{rec}.mk"), rec
+        codes = {}
+        for n, t in rec.fields:
+            arg = bound.arguments[n]
+            if t == FRAC and _pydantic_model(rec.cls) and self.expr(fn, arg, env)[1] != FRAC:
+                # Strict validation rejects an int for a Fraction field.
+                raise self.fail(fn, arg, f"a model's Fraction field `{n}` takes a Fraction")
+            codes[n] = _as_value(self.expect(fn, arg, env, t), t)
+        return codes
 
     def constant(self, fn: _Function, node: ast.AST, name: str) -> tuple[str, str]:
         """A module-level `NAME: Final = <int or bool literal>`, as its value.
@@ -2465,6 +2709,10 @@ def _theorem(
         with tr.mode(ok=True):
             ok = tr.translate(thm, _param_env(thm.params))
         statement = f"(({ok}) = true ∧ {statement})"
+    # Every pydantic model passed in was validated: its constraints hold.
+    for p, t in reversed(thm.params):
+        if (valid := tr.validity(t, lean_name(p))) is not None:
+            statement = f"({valid} → {statement})"
 
     defs = [*tr.def_names, *sorted(tr.helpers), *lemmas]
     if tactic is None:

@@ -255,12 +255,19 @@ def mean(points: list[Point]) -> Point:
 
 
 @theorem
+def a_centroid_of_some_points_never_raises(points: list[Point]) -> bool:
+    if len(points) == 0:
+        return True
+    return mean(points) == mean(points)  # evaluating it raises nothing
+
+
+@theorem
 def fits_at_most_one_centroid_per_known_species(flowers: list[Flower]) -> bool:
     model = fit(flowers)
     return len(model) <= len(species()) and all(c.species in species() for c in model)
 
 
-@prove(fits_at_most_one_centroid_per_known_species)
+@prove(fits_at_most_one_centroid_per_known_species, using=[a_centroid_of_some_points_never_raises])
 def fit(flowers: list[Flower]) -> list[Centroid]:
     """A centroid for each known species with any flowers."""
     return [

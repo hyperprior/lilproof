@@ -3,10 +3,11 @@
 import functools
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Final, NamedTuple
+from typing import Final, Literal, NamedTuple
 
 import loops
 import pytest
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lilproof import Unsupported, prove, requires, theorem, to_lean
 
@@ -134,6 +135,96 @@ class Child(Base):
     b: int
 
 
+class Lax(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    a: int = Field(ge=0)
+
+
+class Validated(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    a: int
+
+    @field_validator("a")
+    @classmethod
+    def positive(cls, v: int) -> int:
+        return abs(v)
+
+
+class Aliased(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    a: int = Field(alias="b")
+
+
+class Defaulted(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    a: int = Field(default=0, ge=0)
+
+
+class Even(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    a: int = Field(multiple_of=2)
+
+
+class Lowered(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, str_to_lower=True)
+    s: str
+
+
+class Mixed(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    a: Literal[1, "one"]
+
+
+class Holder(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    pair: Pair
+
+
+class Share(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    q: Fraction = Field(ge=0)
+
+
+def lax_model(x: int) -> int:
+    return Lax(a=x).a
+
+
+def validated_model(x: int) -> int:
+    return Validated(a=x).a
+
+
+def aliased_model(x: int) -> int:
+    return Aliased(b=x).a
+
+
+def defaulted_model(x: int) -> int:
+    return Defaulted(a=x).a
+
+
+def multiple_of(x: int) -> int:
+    return Even(a=x).a
+
+
+def lowered_model(x: int) -> int:
+    return len(Lowered(s="A").s) + x
+
+
+def mixed_literal(x: int) -> int:
+    return Mixed(a=x).a
+
+
+def record_in_model(x: int) -> int:
+    return Holder(pair=Pair(x, x)).pair.a
+
+
+def int_for_fraction_field(x: int) -> int:
+    return Share(q=x).q.numerator
+
+
+def positional_model(x: int) -> int:
+    return Share(Fraction(x)).q.numerator
+
+
 def mutable_record(x: int) -> int:
     return Mutable(x).a
 
@@ -251,6 +342,16 @@ TARGET = None
         (float_param, "must be annotated `int`"),
         (keyword_call, "keyword arguments"),
         (mutable_record, "frozen dataclass"),
+        (lax_model, r"ConfigDict\(frozen=True, strict=True\)"),
+        (validated_model, "no validators"),
+        (aliased_model, "a default or an alias"),
+        (defaulted_model, "a default or an alias"),
+        (multiple_of, "MultipleOf.* is not supported"),
+        (lowered_model, r"ConfigDict\(frozen=True, strict=True\)"),
+        (mixed_literal, "a `Literal` of strs or of ints"),
+        (record_in_model, "a `Literal` of strs or of ints, a list of those, or a model"),
+        (int_for_fraction_field, "Fraction field `q` takes a Fraction"),
+        (positional_model, "does not match Share's fields"),
         (record_with_method, "only declare fields"),
         (record_with_default, "only declare fields"),
         (record_with_base, "no base class"),
