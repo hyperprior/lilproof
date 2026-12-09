@@ -26,6 +26,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -40,13 +44,13 @@ def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproo
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «abs_diff» («a» : Int) («b» : Int) : Int :=
+  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
 
-theorem «stays_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «hi») → («lo» ≤ («clamp» «lo» «hi» «x») ∧ («clamp» «lo» «hi» «x») ≤ «hi»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+theorem «symmetric» : ∀ («a» : Int) («b» : Int), ((«abs_diff» «a» «b») = («abs_diff» «b» «a»)) := by
+  intro «a» «b»
+  grind [«abs_diff»]
 
 end LilProof
 
-#print axioms LilProof.«stays_in_range»
+#print axioms LilProof.«symmetric»

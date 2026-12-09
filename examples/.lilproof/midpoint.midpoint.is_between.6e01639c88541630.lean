@@ -26,6 +26,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -40,13 +44,13 @@ def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproo
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+def «midpoint» («lo» : Int) («hi» : Int) : Int :=
+  («lo» + ((«hi» - «lo») / (2 : Int)))
 
-theorem «keeps_length» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((Int.ofNat (List.length («clip» «xs» «lo» «hi»))) = (Int.ofNat (List.length «xs»))) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+theorem «is_between» : ∀ («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → («lo» ≤ («midpoint» «lo» «hi») ∧ («midpoint» «lo» «hi») ≤ «hi»)) := by
+  intro «lo» «hi»
+  grind [«midpoint»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_length»
+#print axioms LilProof.«is_between»

@@ -26,6 +26,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -40,15 +44,16 @@ def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproo
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «spread» («x» : Int) («y» : Int) : Int :=
-  (((«x» * «x») + («y» * «y»)) - (((2 : Int) * «x») * «y»))
+def «clean_age» («age» : Option Int) : Int :=
+  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
 
-theorem «never_negative» : ∀ («x» : Int) («y» : Int), ((«spread» «x» «y») ≥ (0 : Int)) := by
-  intro «x» «y»
-  unfold spread
-  have h : 0 ≤ (x - y) * (x - y) := by grind
-  grind
+def «clean_age'ok» («age» : Option Int) : Bool :=
+  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
+
+theorem «keeps_plausible_ages» : ∀ («age» : Option Int), (((decide (((«age» ≠ (none : Option Int)) → ((«age» ≠ none) ∧ (((0 : Int) ≤ (Option.getD «age» 0)) → («age» ≠ none)))) ∧ ((«clean_age'ok» «age») = true)))) = true ∧ (((«age» ≠ (none : Option Int)) ∧ ((0 : Int) ≤ (Option.getD «age» 0) ∧ (Option.getD «age» 0) ≤ (120 : Int))) → ((some («clean_age» «age»)) = «age»))) := by
+  intro «age»
+  grind [«clean_age», «clean_age'ok»]
 
 end LilProof
 
-#print axioms LilProof.«never_negative»
+#print axioms LilProof.«keeps_plausible_ages»

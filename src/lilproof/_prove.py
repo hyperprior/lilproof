@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import INT, LIST, Program, translate
+from ._translate import INT, LIST, OPT, Program, translate
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -272,6 +272,7 @@ def _failure(
 _INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
 _BOOL_PROBES = (False, True)
 _LIST_PROBES = ((), (0,), (1,), (-1,), (2, -3), (-2, -2), (3, 1, 2), (0, 5, -5, 1))
+_OPTIONAL_PROBES = (None, 0, 1, -1, 2, -2, 7, -7)
 _BUDGET = 20_000
 
 
@@ -281,7 +282,7 @@ def _counterexample(
     """Run the theorem in Python on sample inputs, looking for one where it
     returns False or raises; the inputs and what happened."""
     names = [p for p, _ in program.params]
-    kinds = {INT: _INT_PROBES, LIST: _LIST_PROBES}
+    kinds = {INT: _INT_PROBES, LIST: _LIST_PROBES, OPT: _OPTIONAL_PROBES}
     probes = [kinds.get(t, _BOOL_PROBES) for _, t in program.params]
     runnable = _bind(theorem, func)
     if math.prod(len(p) for p in probes) <= _BUDGET:
@@ -295,7 +296,7 @@ def _counterexample(
         args = tuple(list(a) if isinstance(a, tuple) else a for a in args)  # fresh lists
         try:
             holds = runnable(*args)
-        except (ZeroDivisionError, IndexError, ValueError) as e:
+        except (ZeroDivisionError, IndexError, ValueError, TypeError) as e:
             return dict(zip(names, args)), f"raises {type(e).__name__}"
         except Exception:  # noqa: BLE001
             # The translated subset raises nothing else, so this is an

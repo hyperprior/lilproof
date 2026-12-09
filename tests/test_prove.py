@@ -134,6 +134,18 @@ def remainder(a: int, b: int) -> int:
     return a % b
 
 
+def fill_age(age: int | None) -> int:
+    if age is None:
+        return 0
+    return max(age, 0)
+
+
+def first_positive(xs: list[int]) -> int | None:
+    if len(xs) > 0 and xs[0] > 0:
+        return xs[0]
+    return None
+
+
 def update_then_read(a: int, flag: bool) -> int:
     b = 0
     if flag:
@@ -201,6 +213,14 @@ def facts() -> bool:
         and triangle(4) == 10
         and triangle(-2) == 0
         and positives_and_count([3, -1, 2]) == 52
+        and fill_age(None) == 0
+        and fill_age(-3) == 0
+        and fill_age(5) == 5
+        and first_positive([3, 1]) == 3
+        and first_positive([-3, 1]) is None
+        and first_positive([]) is None
+        and first_positive([2]) != None
+        and (None if fill_age(1) > 0 else 4) is None
     )
 
 
@@ -268,6 +288,25 @@ def positives_total_is_non_negative(xs: list[int]) -> bool:
 
 def test_facts_that_need_induction_prove_by_default():
     prove(positives_total_is_non_negative)(positives_total)
+
+
+def filled_age_is_never_negative(age: int | None) -> bool:
+    return fill_age(age) >= 0
+
+
+def next_age(age: int | None) -> int:
+    return age + 1  # TypeError on None
+
+
+def next_age_is_bigger(age: int | None) -> bool:
+    return next_age(age) > 0 or True
+
+
+def test_optional_ints():
+    prove(filled_age_is_never_negative)(fill_age)
+    with pytest.raises(ProofError, match="raises TypeError") as e:
+        prove(next_age_is_bigger)(next_age)
+    assert e.value.counterexample == {"age": None}
 
 
 LIMIT: Final = 10

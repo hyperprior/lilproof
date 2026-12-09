@@ -15,6 +15,7 @@ uv run python examples/clamp.py
 | [`custom_tactic.py`](custom_tactic.py) | `tactic=` for a non-linear fact the default proof cannot find |
 | [`division.py`](division.py) | `//` by a variable: a guarded theorem proves, an unguarded one raises `ZeroDivisionError` |
 | [`lists.py`](lists.py) | `list[int]`, comprehensions, `all`, `len`, `max`: clipping proved for every list; `max([])` raises `ValueError` |
+| [`nulls.py`](nulls.py) | `int \| None`: cleaning missing ages, proved; arithmetic on a value that may be None raises `TypeError` |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean

@@ -105,6 +105,7 @@ of those, built from:
 | `y = …`, `y += …`, `y: int = …` | `let`, bound once |
 | an `if` after which both branches may continue | the rest of the function as one local function, called from each branch |
 | `bool` parameters | `Bool` |
+| `int \| None` (or `Optional[int]`), `x is None`, `x is not None`, `x == None` | `Option Int` |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
 | calls to other such functions | `def`s returning `Int`, `Bool` or `List Int` |
 | `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` | `List Int` operations |
@@ -130,7 +131,8 @@ examples of each feature.
 
 Some operations raise: `x // y` and `x % y` when `y` is 0 (`ZeroDivisionError`; Lean would
 return 0), `xs[i]` out of range (`IndexError`), `min` and `max` of an empty list
-(`ValueError`). So a theorem that may raise also claims that it never does: lilproof proves
+(`ValueError`), arithmetic or `<` on an `int | None` that is None (`TypeError`). So a theorem
+that may raise also claims that it never does: lilproof proves
 that evaluating the theorem raises nothing, following Python's short-circuiting, and then
 that it returns `True`. A theorem that raises on some input is false, and the
 counterexample says so:

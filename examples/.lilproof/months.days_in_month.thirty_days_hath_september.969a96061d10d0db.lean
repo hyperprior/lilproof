@@ -26,6 +26,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -46,10 +50,10 @@ def «is_leap» («year» : Int) : Bool :=
 def «days_in_month» («year» : Int) («month» : Int) : Int :=
   (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
 
-theorem «is_a_real_month_length» : ∀ («year» : Int) («month» : Int), (((1 : Int) ≤ «month» ∧ «month» ≤ (12 : Int)) → ((28 : Int) ≤ («days_in_month» «year» «month») ∧ («days_in_month» «year» «month») ≤ (31 : Int))) := by
-  intro «year» «month»
+theorem «thirty_days_hath_september» : ∀ («year» : Int), (((«days_in_month» «year» (9 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (4 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (6 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (11 : Int)) = (30 : Int))) := by
+  intro «year»
   grind [«is_leap», «days_in_month»]
 
 end LilProof
 
-#print axioms LilProof.«is_a_real_month_length»
+#print axioms LilProof.«thirty_days_hath_september»

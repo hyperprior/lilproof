@@ -26,6 +26,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -40,13 +44,16 @@ def «lilproof'drop» (xs : List Int) (a : Int) : List Int := xs.drop («lilproo
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «clean_age» («age» : Option Int) : Int :=
+  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
 
-theorem «keeps_values_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «x» ∧ «x» ≤ «hi») → ((«clamp» «lo» «hi» «x») = «x»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+def «clean_age'ok» («age» : Option Int) : Bool :=
+  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
+
+theorem «is_valid» : ∀ («age» : Option Int), (((decide ((«clean_age'ok» «age») = true))) = true ∧ ((0 : Int) ≤ («clean_age» «age») ∧ («clean_age» «age») ≤ (120 : Int))) := by
+  intro «age»
+  grind [«clean_age», «clean_age'ok»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_values_in_range»
+#print axioms LilProof.«is_valid»

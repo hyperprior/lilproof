@@ -23,11 +23,13 @@ from dataclasses import dataclass, field
 INT, PROP = "Int", "Prop"
 LIST = "List Int"  # list[int]
 RANGE = "range"  # range(...): iterated like a list of ints, but no list operations
+OPT = "Option Int"  # int | None
 NAMESPACE = "LilProof"
 
 _TYPES = {"int": INT, "bool": PROP}
-_PYTHON = {INT: "int", PROP: "bool", LIST: "list[int]", RANGE: "range"}
-_LEAN_TYPES = {INT: "Int", PROP: "Bool", LIST: "List Int"}
+_PYTHON = {INT: "int", PROP: "bool", LIST: "list[int]", RANGE: "range", OPT: "int | None"}
+_LEAN_TYPES = {INT: "Int", PROP: "Bool", LIST: "List Int", RANGE: "List Int", OPT: "Option Int"}
+_NONE = "(none : Option Int)"
 
 
 def _as_value(code: str, typ: str) -> str:
@@ -156,6 +158,10 @@ theorem «lilproof'ediv_le_self» (a b : Int) : 0 ≤ a → a / b ≤ a := Int.e
 grind_pattern «lilproof'ediv_le_self» => a / b
 theorem «lilproof'ediv_nonneg» (a b : Int) : 0 ≤ a → 0 ≤ b → 0 ≤ a / b := Int.ediv_nonneg
 grind_pattern «lilproof'ediv_nonneg» => a / b
+-- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
+theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
+  cases x <;> simp
+grind_pattern «lilproof'some_getD» => x.getD 0
 
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
@@ -207,12 +213,15 @@ def _parse(fn: object) -> _Function:
         typ = _type(arg.annotation)
         if typ is None:
             raise Unsupported(
-                f"{origin}: parameter `{arg.arg}` must be annotated `int`, `bool` or `list[int]`"
+                f"{origin}: parameter `{arg.arg}` must be annotated "
+                "`int`, `bool`, `list[int]` or `int | None`"
             )
         params.append((arg.arg, typ))
     returns = _type(node.returns)
     if returns is None:
-        raise Unsupported(f"{origin}: return type must be annotated `int`, `bool` or `list[int]`")
+        raise Unsupported(
+            f"{origin}: return type must be annotated `int`, `bool`, `list[int]` or `int | None`"
+        )
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]  # docstring
@@ -281,6 +290,15 @@ def _type(annotation: ast.expr | None) -> str | None:
             return _TYPES.get(name)
         case ast.Subscript(value=ast.Name(id="list"), slice=ast.Name(id="int")):
             return LIST
+        case (
+            ast.BinOp(left=ast.Name(id="int"), op=ast.BitOr(), right=ast.Constant(value=None))
+            | ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=ast.Name(id="int"))
+            | ast.Subscript(
+                value=ast.Name(id="Optional") | ast.Attribute(attr="Optional"),
+                slice=ast.Name(id="int"),
+            )
+        ):
+            return OPT
     return None
 
 
@@ -420,12 +438,18 @@ class _Translator:
         """Whether calling `fn` can raise: it divides by something other than a
         positive literal, or calls a function that can raise."""
         if fn.obj not in self.partials:
-            self.partials[fn.obj] = False  # recursion is rejected elsewhere
+            # An `int | None` may be used as an int, which raises on None.
+            # (Recursion is rejected elsewhere; the entry also guards against it.)
+            self.partials[fn.obj] = any(t == OPT for _, t in fn.params)
             for node in (n for s in fn.body for n in ast.walk(s)):
-                if _partial_op(node) or (
-                    isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice)
+                if self.partials[fn.obj]:
+                    break
+                if (
+                    _partial_op(node)
+                    or (isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice))
+                    or (isinstance(node, ast.Constant) and node.value is None)
                 ):
-                    self.partials[fn.obj] = True  # a zero divisor, or an IndexError
+                    self.partials[fn.obj] = True  # a zero divisor, an IndexError, a None
                     break
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                     try:
@@ -434,14 +458,9 @@ class _Translator:
                         continue  # reported when the call is translated
                     if callee in (builtins.min, builtins.max) and len(node.args) == 1:
                         self.partials[fn.obj] = True  # ValueError on an empty list
-                        break
-                    if (
-                        isinstance(callee, types.FunctionType)
-                        and callee is not implies
-                        and self.partial(self.function(callee))
-                    ):
-                        self.partials[fn.obj] = True
-                        break
+                    elif isinstance(callee, types.FunctionType) and callee is not implies:
+                        f = self.function(callee)
+                        self.partials[fn.obj] = f.returns == OPT or self.partial(f)
         return self.partials[fn.obj]
 
     def fresh(self, name: str) -> str:
@@ -455,7 +474,7 @@ class _Translator:
             return f"let {var} := {code};", (var, INT)
         if typ == PROP:
             return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
-        return f"let {var} : List Int := {code};", (var, typ)  # a list, or a range
+        return f"let {var} : {_LEAN_TYPES[typ]} := {code};", (var, typ)  # list, range, optional
 
     def block(
         self,
@@ -475,7 +494,10 @@ class _Translator:
                 case ast.Return(value=None):
                     raise self.fail(fn, s, "must return a value")
                 case ast.Return(value=value):
-                    code, typ = self.expr(fn, value, env)
+                    if fn.returns == OPT:
+                        code, typ = self.expect(fn, value, env, OPT), OPT  # `int` becomes `some`
+                    else:
+                        code, typ = self.expr(fn, value, env)
                     if typ != fn.returns:
                         raise self.fail(
                             fn,
@@ -755,24 +777,49 @@ class _Translator:
         return code, types_seen
 
     def expect(self, fn: _Function, node: ast.expr, env: _Env, typ: str) -> str:
+        """`node`, which must have type `typ`. An `int` is accepted as an
+        `int | None`: that never raises. The reverse is `as_int`'s job."""
         code, actual = self.expr(fn, node, env)
+        if actual == INT and typ == OPT:
+            return f"(some {code})"
         if actual != typ:
             want = {INT: "an int", PROP: "a bool"}.get(typ, f"a {_PYTHON[typ]}")
             raise self.fail(fn, node, f"expected {want}, not a {_PYTHON[actual]}")
         return code
+
+    def as_int(self, fn: _Function, node: ast.expr, env: _Env) -> str:
+        """`node` used where Python needs an int (arithmetic, ordering, indexing,
+        `min`, `range`...), which raises TypeError on None: an `int | None` is
+        read as its int, and `ok` requires it not to be None (see `int_ok`)."""
+        code, actual = self.expr(fn, node, env)
+        if actual == OPT:
+            return f"(Option.getD {code} 0)"
+        if actual != INT:
+            raise self.fail(fn, node, f"expected an int, not a {_PYTHON[actual]}")
+        return code
+
+    def int_ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
+        """When `node`, used as an int (`as_int`), raises nothing: it raises
+        nothing itself, and is not None."""
+        code, actual = self.expr(fn, node, env)
+        return _conj(self.ok(fn, node, env), f"({code} ≠ none)" if actual == OPT else None)
 
     def ok(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
         """When evaluating `node` raises no exception, as a Lean Prop; None
         when it never raises. Follows Python's evaluation order and
         short-circuiting: `b` in `a and b` is evaluated only if `a` holds."""
         match node:
-            case ast.UnaryOp(operand=a):
+            case ast.UnaryOp(op=ast.Not(), operand=a):
                 return self.ok(fn, a, env)
+            case ast.UnaryOp(operand=a):
+                return self.int_ok(fn, a, env)
             case ast.BinOp(left=l, right=r) if _partial_op(node):
-                divisor = self.expect(fn, r, env, INT)
-                return _conj(self.ok(fn, l, env), self.ok(fn, r, env), f"({divisor} ≠ 0)")
-            case ast.BinOp(left=l, right=r):
+                divisor = self.as_int(fn, r, env)
+                return _conj(self.int_ok(fn, l, env), self.int_ok(fn, r, env), f"({divisor} ≠ 0)")
+            case ast.BinOp(left=l, op=ast.Add(), right=r) if self.expr(fn, l, env)[1] == LIST:
                 return _conj(self.ok(fn, l, env), self.ok(fn, r, env))
+            case ast.BinOp(left=l, right=r):
+                return _conj(self.int_ok(fn, l, env), self.int_ok(fn, r, env))
             case ast.BoolOp(op=op, values=values):
                 acc = self.ok(fn, values[-1], env)
                 for v in reversed(values[:-1]):
@@ -782,23 +829,26 @@ class _Translator:
                     acc = _conj(self.ok(fn, v, env), acc)
                 return acc
             case ast.Compare(left=left, ops=ops, comparators=comparators):
-                # `a < b < c` evaluates `c` only if `a < b` holds.
+                # `a < b < c` evaluates `c` only if `a < b` holds; ordering an
+                # `int | None` raises TypeError when it is None.
                 values = [left, *comparators]
                 acc = None
                 for i in range(len(ops), 0, -1):
+                    a, b = self.expr(fn, values[i - 1], env), self.expr(fn, values[i], env)
                     if acc is not None:
-                        a, b = self.expr(fn, values[i - 1], env), self.expr(fn, values[i], env)
                         acc = f"(({self.compare(fn, node, ops[i - 1], a, b)}) → {acc})"
-                    acc = _conj(self.ok(fn, values[i], env), acc)
+                    ordering = isinstance(ops[i - 1], (ast.Lt, ast.LtE, ast.Gt, ast.GtE))
+                    not_none = [f"({c} ≠ none)" for c, t in (a, b) if ordering and t == OPT]
+                    acc = _conj(self.ok(fn, values[i], env), *not_none, acc)
                 return _conj(self.ok(fn, left, env), acc)
             case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi)):
                 parts = [self.ok(fn, n, env) for n in (v, lo, hi) if n is not None]
                 return _conj(*parts)
             case ast.Subscript(value=v, slice=i):
-                xs, idx = self.expr(fn, v, env)[0], self.expect(fn, i, env, INT)
+                xs, idx = self.expr(fn, v, env)[0], self.as_int(fn, i, env)
                 n = f"(Int.ofNat (List.length {xs}))"
                 return _conj(
-                    self.ok(fn, v, env), self.ok(fn, i, env), f"(-{n} ≤ {idx} ∧ {idx} < {n})"
+                    self.ok(fn, v, env), self.int_ok(fn, i, env), f"(-{n} ≤ {idx} ∧ {idx} < {n})"
                 )
             case ast.List(elts=elts):
                 return _conj(*(self.ok(fn, e, env) for e in elts))
@@ -813,8 +863,11 @@ class _Translator:
                 return _conj(self.ok(fn, test, env), branch)
             case ast.Call(func=ast.Name(id=name), args=args):
                 # Every argument is evaluated, `implies`'s included.
-                parts = [self.ok(fn, a, env) for a in args]
                 callee = self.resolve(fn, node, name)
+                ints = callee in (builtins.abs, builtins.range) or (
+                    callee in (builtins.min, builtins.max) and len(args) > 1
+                )
+                parts = [(self.int_ok if ints else self.ok)(fn, a, env) for a in args]
                 if callee in (builtins.min, builtins.max) and len(args) == 1:
                     parts.append(f"({self.items(fn, args[0], env)} ≠ [])")  # else ValueError
                 if isinstance(callee, types.FunctionType) and callee is not implies:
@@ -882,14 +935,27 @@ class _Translator:
         self, fn: _Function, node: ast.AST, op: ast.cmpop, a: tuple[str, str], b: tuple[str, str]
     ) -> str:
         (lhs, ta), (rhs, tb) = a, b
+        if isinstance(op, (ast.Is, ast.IsNot)) and _NONE in (lhs, rhs) and {ta, tb} == {OPT}:
+            return f"{lhs} {'=' if isinstance(op, ast.Is) else '≠'} {rhs}"
         if isinstance(op, (ast.In, ast.NotIn)) and ta == INT and tb in (LIST, RANGE):
             return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
         if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb == LIST:
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
-        if type(op) in _COMPARE and ta == tb == INT:
+        if isinstance(op, (ast.Eq, ast.NotEq)) and OPT in (ta, tb) and {ta, tb} <= {INT, OPT}:
+            # None equals only None, and `==` never raises.
+            lhs, rhs = (f"(some {c})" if t == INT else c for c, t in ((lhs, ta), (rhs, tb)))
+            return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        if type(op) in _COMPARE and {ta, tb} <= {INT, OPT}:
+            # Ordering an `int | None` raises TypeError on None; `ok` rules it out.
+            lhs, rhs = (
+                f"(Option.getD {c} 0)" if t == OPT else c for c, t in ((lhs, ta), (rhs, tb))
+            )
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
         raise self.fail(
-            fn, node, "compare ints with <, <=, >, >=, ==, !=; lists with == and !=; `in` a list"
+            fn,
+            node,
+            "compare ints with <, <=, >, >=, ==, !=; lists with == and !=; "
+            "`in` a list; `is None` an `int | None`",
         )
 
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
@@ -900,6 +966,8 @@ class _Translator:
                 # Typed, or Lean reads an all-literal subterm like `3 - 5 = 0`
                 # as `Nat`, where it is true.
                 return f"({v} : Int)", INT
+            case ast.Constant(value=None):
+                return _NONE, OPT
             case ast.Name(id=name):
                 if name in env:
                     return env[name]
@@ -907,23 +975,25 @@ class _Translator:
                     raise self.fail(fn, node, "may be unassigned here")
                 return self.constant(fn, node, name)
             case ast.UnaryOp(op=ast.USub(), operand=a):
-                return f"(-{self.expect(fn, a, env, INT)})", INT
+                return f"(-{self.as_int(fn, a, env)})", INT
             case ast.UnaryOp(op=ast.UAdd(), operand=a):
-                return self.expect(fn, a, env, INT), INT
+                return self.as_int(fn, a, env), INT
             case ast.UnaryOp(op=ast.Not(), operand=a):
                 return f"(¬{self.expect(fn, a, env, PROP)})", PROP
             case ast.BinOp(left=l, op=op, right=r) if type(op) in _ARITH:
                 lhs, typ = self.expr(fn, l, env)  # once: operands nest
                 if isinstance(op, ast.Add) and typ == LIST:
                     return f"({lhs} ++ {self.expect(fn, r, env, LIST)})", LIST
-                if typ != INT:
-                    raise self.fail(fn, l, "expected an int")
-                rhs = self.expect(fn, r, env, INT)
+                if typ == OPT:
+                    lhs = f"(Option.getD {lhs} 0)"  # None raises TypeError; see `ok`
+                elif typ != INT:
+                    raise self.fail(fn, l, f"expected an int, not a {_PYTHON[typ]}")
+                rhs = self.as_int(fn, r, env)
                 return f"({lhs} {_ARITH[type(op)]} {rhs})", INT
             case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)) if (
                 not isinstance(k, bool) and k >= 0
             ):
-                return f"({self.expect(fn, l, env, INT)} ^ {k})", INT
+                return f"({self.as_int(fn, l, env)} ^ {k})", INT
             case ast.BinOp(op=ast.Pow()):
                 raise self.fail(fn, node, "the exponent must be a non-negative integer literal")
             case ast.BinOp(
@@ -932,11 +1002,11 @@ class _Translator:
                 # For a positive divisor, Python's floor division and Lean's
                 # Euclidean `/` and `%` agree. For others they differ, or Python raises.
                 sym = "/" if isinstance(op, ast.FloorDiv) else "%"
-                return f"({self.expect(fn, l, env, INT)} {sym} ({k} : Int))", INT
+                return f"({self.as_int(fn, l, env)} {sym} ({k} : Int))", INT
             case ast.BinOp(left=l, op=ast.FloorDiv() | ast.Mod() as op, right=r):
                 # Python floors; `Int.fdiv`/`Int.fmod` floor too. Python raises on
                 # a zero divisor, which `ok` makes the proof rule out.
-                lhs, rhs = self.expect(fn, l, env, INT), self.expect(fn, r, env, INT)
+                lhs, rhs = self.as_int(fn, l, env), self.as_int(fn, r, env)
                 name = "Int.fdiv" if isinstance(op, ast.FloorDiv) else "Int.fmod"
                 return f"({name} {lhs} {rhs})", INT
             case ast.BinOp(op=ast.Div()):
@@ -978,11 +1048,16 @@ class _Translator:
                 if typ not in (LIST, RANGE):
                     raise self.fail(fn, node, "only a list[int] or a range can be indexed")
                 self.helpers.update(("«lilproof'get»", "«lilproof'index»"))
-                return f"(«lilproof'get» {xs} {self.expect(fn, i, env, INT)})", INT
+                return f"(«lilproof'get» {xs} {self.as_int(fn, i, env)})", INT
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 cond = self.expect(fn, test, env, PROP)
                 yes, typ = self.expr(fn, body, env)
-                no = self.expect(fn, orelse, env, typ)
+                no, other = self.expr(fn, orelse, env)
+                if {typ, other} == {INT, OPT}:  # either may be None: an `int | None`
+                    yes = self.expect(fn, body, env, OPT)
+                    no, typ = self.expect(fn, orelse, env, OPT), OPT
+                elif other != typ:
+                    no = self.expect(fn, orelse, env, typ)  # reports the mismatch
                 return f"(if {cond} then {yes} else {no})", typ
             case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if not any(
                 isinstance(a, ast.Starred) for a in args
@@ -1021,7 +1096,7 @@ class _Translator:
             elt = self.expect(fn, args[0].elt, inner, PROP)
             return f"(({fold} {source} (fun {var} => decide {elt})) = true)", PROP
         if callee is builtins.range and 1 <= len(args) <= 2:
-            bounds = [self.expect(fn, a, env, INT) for a in args]
+            bounds = [self.as_int(fn, a, env) for a in args]
             start, stop = ("(0 : Int)", *bounds) if len(bounds) == 1 else bounds
             self.helpers.add("«lilproof'range»")
             return f"(«lilproof'range» {start} {stop})", RANGE
@@ -1029,7 +1104,7 @@ class _Translator:
             if len(args) < 2:
                 raise self.fail(fn, node, f"{name} needs an iterable, or at least two ints")
             op = "Min.min" if callee is builtins.min else "Max.max"
-            codes = [self.expect(fn, a, env, INT) for a in args]
+            codes = [self.as_int(fn, a, env) for a in args]
             out = codes[-1]
             for c in reversed(codes[:-1]):
                 out = f"({op} {c} {out})"
@@ -1037,7 +1112,7 @@ class _Translator:
         if callee is builtins.abs:
             if len(args) != 1:
                 raise self.fail(fn, node, "abs takes one argument")
-            x = self.expect(fn, args[0], env, INT)
+            x = self.as_int(fn, args[0], env)
             v = self.fresh("abs")  # bound once: `x` may be large
             return f"(let {v} := {x}; if {v} < 0 then (-{v}) else {v})", INT
         if not isinstance(callee, types.FunctionType):
