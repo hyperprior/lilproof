@@ -30,12 +30,28 @@ class _ListOf(str):
 
 
 def _list(elem: str | None) -> _ListOf | None:
-    """`list[elem]`, for elements lilproof can hold in a list: ints, `int | None`s
-    and records. None for others (bools, nested lists)."""
-    if elem not in (INT, OPT) and not isinstance(elem, _Record):
+    """`list[elem]`, for elements lilproof can hold in a list: ints, `int | None`s,
+    records and tuples. None for others (bools, nested lists)."""
+    if elem not in (INT, OPT) and not isinstance(elem, (_Record, _TupleOf)):
         return None
     typ = _ListOf(f"List {_lean_type(elem)}" if elem != OPT else f"List ({OPT})")
     typ.elem = elem
+    return typ
+
+
+class _TupleOf(str):
+    """A fixed-size tuple type: its Lean type, `(A × B × ...)` (nested to the
+    right, as `_tuple` builds values), which also carries its item types."""
+
+    items: tuple[str, ...]
+
+
+def _tuple_type(items: list[str | None]) -> _TupleOf | None:
+    """`tuple[A, B, ...]` of at least one item lilproof can translate."""
+    if not items or any(t is None or t == RANGE for t in items):
+        return None
+    typ = _TupleOf("(" + " × ".join(map(_lean_type, items)) + ")")
+    typ.items = tuple(items)
     return typ
 
 
@@ -66,6 +82,8 @@ def _lean_type(typ: str) -> str:
 def _python(typ: str) -> str:
     if isinstance(typ, _ListOf):
         return f"list[{_python(typ.elem)}]"
+    if isinstance(typ, _TupleOf):
+        return f"tuple[{', '.join(map(_python, typ.items))}]"
     return _PYTHON.get(typ) or typ.cls.__name__
 
 
@@ -331,6 +349,10 @@ def _type(annotation: ast.expr | None, scope: dict[str, object]) -> str | None:
             return _runtime_type(scope[name])
         case ast.Subscript(value=ast.Name(id="list"), slice=elem):
             return _list(_type(elem, scope))
+        case ast.Subscript(value=ast.Name(id="tuple"), slice=ast.Tuple(elts=elts)):
+            return _tuple_type([_type(e, scope) for e in elts])  # `...` is not a type here
+        case ast.Subscript(value=ast.Name(id="tuple"), slice=elem):
+            return _tuple_type([_type(elem, scope)])
         case (
             ast.BinOp(left=ast.Name(id="int"), op=ast.BitOr(), right=ast.Constant(value=None))
             | ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=ast.Name(id="int"))
@@ -350,6 +372,8 @@ def _runtime_type(t: object) -> str | None:
     origin, args = typing.get_origin(t), typing.get_args(t)
     if origin is list and len(args) == 1:
         return _list(_runtime_type(args[0]))
+    if origin is tuple:
+        return _tuple_type([_runtime_type(a) for a in args])
     if origin in (typing.Union, types.UnionType) and set(args) == {int, type(None)}:
         return OPT
     if isinstance(t, type) and (dataclasses.is_dataclass(t) or _is_named_tuple(t)):
@@ -434,6 +458,18 @@ def _returns(stmts: list[ast.stmt]) -> bool:
     return any(isinstance(n, ast.Return) for s in stmts for n in ast.walk(s))
 
 
+def _literal_int(node: ast.expr) -> int | None:
+    """`node`'s value if it is an int literal, possibly negated."""
+    match node:
+        case ast.Constant(value=int() as k) if not isinstance(k, bool):
+            return k
+        case ast.UnaryOp(op=ast.USub(), operand=ast.Constant(value=int() as k)) if not isinstance(
+            k, bool
+        ):
+            return -k
+    return None
+
+
 def _partial_op(node: ast.AST) -> bool:
     """`a // b` or `a % b` where `b` is not a positive literal: raises when `b` is 0."""
     match node:
@@ -507,8 +543,11 @@ class _Translator:
     def declare(self, typ: str) -> None:
         """Emit the `structure`s that `typ` mentions."""
         if isinstance(typ, _ListOf):
-            typ = typ.elem
-        if isinstance(typ, _Record):
+            self.declare(typ.elem)
+        elif isinstance(typ, _TupleOf):
+            for t in typ.items:
+                self.declare(t)
+        elif isinstance(typ, _Record):
             self.structure(typ)
 
     def structure(self, rec: _Record) -> None:
@@ -642,7 +681,7 @@ class _Translator:
                 case ast.Return(value=None):
                     raise self.fail(fn, s, "must return a value")
                 case ast.Return(value=value):
-                    if fn.returns == OPT or isinstance(fn.returns, _ListOf):
+                    if fn.returns == OPT or isinstance(fn.returns, (_ListOf, _TupleOf)):
                         # `int` becomes `some`; `[]` takes the declared type
                         code, typ = self.expect(fn, value, env, fn.returns), fn.returns
                     else:
@@ -676,6 +715,26 @@ class _Translator:
                     guard = self.ok(fn, value, env) if self.ok_mode else None
                     value = self.expr(fn, value, env)
                     return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                case ast.Assign(targets=[ast.Tuple(elts=targets)], value=value) if all(
+                    isinstance(t, ast.Name) for t in targets
+                ):
+                    # `a, b = ...`: the whole value first, then each name.
+                    guard = self.ok(fn, value, env) if self.ok_mode else None
+                    code, typ = self.expr(fn, value, env)
+                    if not isinstance(typ, _TupleOf) or len(typ.items) != len(targets):
+                        raise self.fail(
+                            fn,
+                            s,
+                            f"can unpack only a tuple of {len(targets)}, not a {_python(typ)}",
+                        )
+                    decl, (whole, _) = self.let("tuple", code, typ)
+                    decls, inner = [decl], dict(env)
+                    for i, (t, item) in enumerate(zip(targets, typ.items)):
+                        part = _from_value(_project(whole, i, len(targets)), item)[0]
+                        decl, inner[t.id] = self.let(t.id, part, item)
+                        decls.append(decl)
+                    body = self.block(fn, rest, inner, wrap, end)
+                    return _guard(guard, f"({' '.join(decls)} {body})")
                 case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
                     value is not None
                 ):
@@ -932,6 +991,14 @@ class _Translator:
         is a list of any type."""
         if isinstance(node, ast.List) and not node.elts and isinstance(typ, _ListOf):
             return f"([] : {typ})"
+        if (
+            isinstance(node, ast.Tuple)
+            and isinstance(typ, _TupleOf)
+            and len(node.elts) == len(typ.items)
+        ):
+            return _tuple(
+                [_as_value(self.expect(fn, e, env, t), t) for e, t in zip(node.elts, typ.items)]
+            )
         code, actual = self.expr(fn, node, env)
         if actual == INT and typ == OPT:
             return f"(some {code})"
@@ -1000,6 +1067,8 @@ class _Translator:
             case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi)):
                 parts = [self.ok(fn, n, env) for n in (v, lo, hi) if n is not None]
                 return _conj(*parts)
+            case ast.Subscript(value=v) if isinstance(self.expr(fn, v, env)[1], _TupleOf):
+                return self.ok(fn, v, env)  # the index is a literal, checked when translated
             case ast.Subscript(value=v, slice=i):
                 xs, idx = self.expr(fn, v, env)[0], self.as_int(fn, i, env)
                 n = f"(Int.ofNat (List.length {xs}))"
@@ -1008,7 +1077,7 @@ class _Translator:
                 )
             case ast.Attribute(value=v):
                 return self.ok(fn, v, env)  # a record's field: reading it never raises
-            case ast.List(elts=elts):
+            case ast.List(elts=elts) | ast.Tuple(elts=elts):
                 return _conj(*(self.ok(fn, e, env) for e in elts))
             case ast.ListComp() | ast.GeneratorExp():
                 return self.ok_comprehension(fn, node, env)
@@ -1124,8 +1193,38 @@ class _Translator:
                 lhs, ta = f"(some {lhs})", OPT
             if ta == elem:
                 return f"{lhs} {'∈' if isinstance(op, ast.In) else '∉'} {rhs}"
+        if isinstance(op, (ast.In, ast.NotIn)) and isinstance(tb, _TupleOf):
+            # `x in (a, b)`: `x == a or x == b`. Each side is bound once.
+            x, t, n = self.fresh("x"), self.fresh("t"), len(tb.items)
+            items = [_from_value(_project(t, i, n), u) for i, u in enumerate(tb.items)]
+            tests = [self.compare(fn, node, ast.Eq(), _from_value(x, ta), item) for item in items]
+            test = f"({' ∨ '.join(tests)})" if isinstance(op, ast.In) else f"¬({' ∨ '.join(tests)})"
+            return f"(let {x} := {_as_value(lhs, ta)}; let {t} := {rhs}; {test})"
+        if (
+            isinstance(op, (ast.Eq, ast.NotEq))
+            and isinstance(ta, _TupleOf)
+            and isinstance(tb, _TupleOf)
+        ):
+            # Item by item, as Python compares tuples; of different lengths, never equal.
+            if len(ta.items) != len(tb.items):
+                return "False" if isinstance(op, ast.Eq) else "True"
+            x, y, n = self.fresh("x"), self.fresh("y"), len(ta.items)
+            tests = [
+                self.compare(
+                    fn,
+                    node,
+                    ast.Eq(),
+                    _from_value(_project(x, i, n), u),
+                    _from_value(_project(y, i, n), v),
+                )
+                for i, (u, v) in enumerate(zip(ta.items, tb.items))
+            ]
+            test = f"({' ∧ '.join(tests)})" if isinstance(op, ast.Eq) else f"¬({' ∧ '.join(tests)})"
+            return f"(let {x} := {lhs}; let {y} := {rhs}; {test})"
         if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb and isinstance(ta, (_ListOf, _Record)):
             return f"{lhs} {_COMPARE[type(op)]} {rhs}"
+        if isinstance(op, (ast.Eq, ast.NotEq)) and ta == tb == PROP:
+            return f"({lhs} ↔ {rhs})" if isinstance(op, ast.Eq) else f"¬({lhs} ↔ {rhs})"
         if isinstance(op, (ast.Eq, ast.NotEq)) and OPT in (ta, tb) and {ta, tb} <= {INT, OPT}:
             # None equals only None, and `==` never raises.
             lhs, rhs = (f"(some {c})" if t == INT else c for c, t in ((lhs, ta), (rhs, tb)))
@@ -1139,8 +1238,8 @@ class _Translator:
         raise self.fail(
             fn,
             node,
-            "compare ints with <, <=, >, >=, ==, !=; lists with == and !=; "
-            "`in` a list; `is None` an `int | None`",
+            "compare ints with <, <=, >, >=, ==, !=; bools, lists, tuples and records with "
+            "== and !=; `in` a list or tuple; `is None` an `int | None`",
         )
 
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
@@ -1236,6 +1335,20 @@ class _Translator:
                 return f"(«lilproof'slice» {xs} {start} {self.expect(fn, hi, env, INT)})", typ
             case ast.Subscript(slice=ast.Slice()):
                 raise self.fail(fn, node, "slices with a step are not supported")
+            case ast.Subscript(value=v, slice=i) if isinstance(self.expr(fn, v, env)[1], _TupleOf):
+                code, typ = self.expr(fn, v, env)
+                n = len(typ.items)
+                k = _literal_int(i)
+                if k is None or not -n <= k < n:
+                    raise self.fail(fn, node, f"index a tuple of {n} with a literal in [{-n}, {n})")
+                k %= n
+                return _from_value(_project(code, k, n), typ.items[k])
+            case ast.Tuple(elts=elts, ctx=ast.Load()):
+                parts = [self.expr(fn, e, env) for e in elts]
+                typ = _tuple_type([t for _, t in parts])
+                if typ is None:
+                    raise self.fail(fn, node, "a tuple's items must be values lilproof can hold")
+                return _tuple([_as_value(c, t) for c, t in parts]), typ
             case ast.Subscript(value=v, slice=i):
                 xs, typ = self.expr(fn, v, env)
                 if typ != RANGE and not isinstance(typ, _ListOf):

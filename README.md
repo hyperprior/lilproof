@@ -109,7 +109,8 @@ of those, built from:
 | `@dataclass(frozen=True)` and `NamedTuple` classes that only declare fields; `Row(a, b=…)`, `row.a`, `==` | a `structure`, its constructor and fields, derived equality |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
 | calls to other such functions | `def`s taking and returning any of these types |
-| `list[int]`, `list[int \| None]`, `list[Row]` for a record `Row`; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
+| `list[int]`, `list[int \| None]`, lists of records or tuples; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
+| `tuple[int, bool, …]` (fixed size): `(a, b)`, `t[0]` (literal index), `a, b = …`, `==`, `x in (a, b)` | products `A × B`, projections |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
 | `min(xs)`, `max(xs)` (of ints) | `List.min?`, `List.max?` |

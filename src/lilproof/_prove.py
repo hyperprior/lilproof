@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from . import _lean
-from ._translate import INT, LIST, OPT, PROP, Program, _ListOf, _Record, translate
+from ._translate import INT, LIST, OPT, PROP, Program, _ListOf, _Record, _TupleOf, translate
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -273,13 +273,17 @@ _INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
 _BOOL_PROBES = (False, True)
 _LIST_PROBES = ((), (0,), (1,), (-1,), (2, -3), (-2, -2), (3, 1, 2), (0, 5, -5, 1))
 _OPTIONAL_PROBES = (None, 0, 1, -1, 2, -2, 7, -7)
-_RECORD_SAMPLES = 24
+_SAMPLES = 24
 _BUDGET = 20_000
 
 
 def _probes(typ: str) -> tuple[object, ...]:
+    """Sample values of `typ`. Lists are tuples here, so a probe can be reused;
+    `_fresh` turns one into the value passed."""
     if isinstance(typ, _Record):
-        return _record_probes(typ)
+        return _combinations([_probes(t) for _, t in typ.fields])
+    if isinstance(typ, _TupleOf):
+        return _combinations([_probes(t) for t in typ.items])
     if isinstance(typ, _ListOf) and typ != LIST:
         # Every element alone, then a few longer lists, repeats included.
         items = _probes(typ.elem)
@@ -287,18 +291,25 @@ def _probes(typ: str) -> tuple[object, ...]:
     return {INT: _INT_PROBES, LIST: _LIST_PROBES, OPT: _OPTIONAL_PROBES, PROP: _BOOL_PROBES}[typ]
 
 
-def _record_probes(rec: _Record) -> tuple[object, ...]:
-    """Values of a record: each field runs through its probes side by side
-    with the others', then random combinations."""
-    pools = [_probes(t) for _, t in rec.fields]
+def _combinations(pools: list[tuple[object, ...]]) -> tuple[tuple[object, ...], ...]:
+    """Each pool's probes side by side with the others', then random combinations."""
     longest = max(map(len, pools), default=1)
     combos = [tuple(p[i % len(p)] for p in pools) for i in range(longest)]
     rng = random.Random(0)
-    combos += [tuple(rng.choice(p) for p in pools) for _ in range(_RECORD_SAMPLES)]
-    names = [n for n, _ in rec.fields]
-    return tuple(
-        rec.cls(**{n: list(v) if type(v) is tuple else v for n, v in zip(names, c)}) for c in combos
-    )
+    combos += [tuple(rng.choice(p) for p in pools) for _ in range(_SAMPLES)]
+    return tuple(combos)
+
+
+def _fresh(probe: object, typ: str) -> object:
+    """The Python value of a probe of `typ`, with new lists."""
+    if isinstance(typ, _ListOf):
+        return [_fresh(x, typ.elem) for x in probe]
+    if isinstance(typ, _TupleOf):
+        return tuple(_fresh(x, t) for x, t in zip(probe, typ.items))
+    if isinstance(typ, _Record):
+        fields = {n: _fresh(x, t) for x, (n, t) in zip(probe, typ.fields)}
+        return typ.cls(**fields)
+    return probe
 
 
 def _counterexample(
@@ -317,7 +328,7 @@ def _counterexample(
         pools = [wide if p is _INT_PROBES else p for p in probes]
         inputs = (tuple(rng.choice(pool) for pool in pools) for _ in range(_BUDGET))
     for args in inputs:
-        args = tuple(list(a) if type(a) is tuple else a for a in args)  # fresh lists
+        args = tuple(_fresh(a, t) for a, (_, t) in zip(args, program.params))
         try:
             holds = runnable(*args)
         except (ZeroDivisionError, IndexError, ValueError, TypeError) as e:

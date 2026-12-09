@@ -181,6 +181,20 @@ def discounts(orders: list[Order]) -> list[int | None]:
     return out
 
 
+def div_mod(a: int, b: int) -> tuple[int, int]:
+    return (a // b, a % b)
+
+
+def sorted_pair(x: int, y: int) -> tuple[int, int]:
+    if x > y:
+        x, y = y, x
+    return x, y
+
+
+def flagged(xs: list[int]) -> list[tuple[int, bool]]:
+    return [(x, x > 0) for x in xs]
+
+
 def fill_age(age: int | None) -> int:
     if age is None:
         return 0
@@ -286,6 +300,17 @@ def facts() -> bool:
         and [Order(0, 1, True, None, []), Order(1, 1, True, None, [])][-1].quantity == 1
         and [Order(0, 1, True, None, []), Order(1, 1, True, None, [])][1:]
         == [Order(1, 1, True, None, [])]
+        and div_mod(7, -2) == (-4, -1)
+        and sorted_pair(3, 1) == (1, 3)
+        and sorted_pair(3, 1)[-1] == 3
+        and (1, None, True)[1] is None
+        and (1, None) != (1, 2)
+        and (1, 2) == (1, 2)
+        and (1, 2) != (1, 2, 3)
+        and flagged([1, -1]) == [(1, True), (-1, False)]
+        and flagged([1, -1])[1][1] == False
+        and 3 in (1, 2, 3)
+        and 4 not in (1, None, 3)
     )
 
 
@@ -402,6 +427,30 @@ def test_lists_of_records():
     with pytest.raises(ProofError, match="returns False") as e:
         prove(revenue_is_non_negative)(revenue)
     assert revenue(e.value.counterexample["orders"]) < 0
+
+
+def recombines(a: int, b: int) -> bool:
+    if b == 0:
+        return True
+    q, r = div_mod(a, b)
+    return q * b + r == a
+
+
+def recombines_without_guard(a: int, b: int) -> bool:
+    q, r = div_mod(a, b)
+    return q * b + r == a
+
+
+def sorted_pair_is_ordered(x: int, y: int) -> bool:
+    lo, hi = sorted_pair(x, y)
+    return lo <= hi and (lo, hi) in [(x, y), (y, x)]
+
+
+def test_tuples():
+    prove(recombines)(div_mod)
+    prove(sorted_pair_is_ordered)(sorted_pair)
+    with pytest.raises(ProofError, match="raises ZeroDivisionError"):
+        prove(recombines_without_guard)(div_mod)
 
 
 LIMIT: Final = 10

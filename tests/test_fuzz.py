@@ -48,7 +48,7 @@ class Generator:
             return self.int_expr(names, depth - 1)
 
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
-        kinds += ["len", "sum", "index", "aggregate", "optional", "field"]
+        kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple"]
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -92,6 +92,12 @@ class Generator:
             case "field":
                 row = self.row_expr(names, depth - 1)
                 return f"{row}.a" if r.random() < 0.6 else f"({row}.b + 0)"
+            case "tuple":
+                if r.random() < 0.5:
+                    return f"({sub()}, {sub()})[{r.randint(-2, 1)}]"
+                return (
+                    f"({sub()}, {self.optional(names, depth - 1)}, {self.bool_expr(names, 0)})[0]"
+                )
         raise AssertionError
 
     def list_expr(self, names: list[str], depth: int) -> str:
@@ -157,6 +163,7 @@ class Generator:
             return self.bool_expr(names, depth - 1)
 
         kinds = ["andor", "not", "implies", "ifexp", "in", "anyall", "list_eq", "none", "row"]
+        kinds.append("tuple")
         if self.bool_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -190,6 +197,16 @@ class Generator:
                         f"({MAYBE} {r.choice(['==', '!='])} {self.int_expr(names, depth - 1)})",
                     ]
                 )
+            case "tuple":
+                if r.random() < 0.5:
+                    terms = ", ".join(self.int_expr(names, depth - 1) for _ in range(3))
+                    return f"({self.int_expr(names, depth - 1)} {r.choice(['in', 'not in'])} ({terms}))"
+                op = r.choice(["==", "!="])
+                pairs = [
+                    f"({self.int_expr(names, depth - 1)}, {self.optional(names, depth - 1)})"
+                    for _ in range(2)
+                ]
+                return f"({pairs[0]} {op} {pairs[1]})"
             case "row":
                 if r.random() < 0.4:
                     return f"{self.row_expr(names, depth - 1)}.ok"
@@ -324,7 +341,12 @@ class Generator:
         out = []
         for _ in range(r.randint(1, 3)):
             name = r.choice(writable)
-            if r.random() < 0.5:
+            if len(writable) > 1 and r.random() < 0.2:
+                # Both sides are evaluated before either name is bound: a swap.
+                a, b = r.sample(writable, 2)
+                values = r.choice([f"{b}, {a}", f"({self.int_expr(readable, 1)}, {a})"])
+                out.append(f"{a}, {b} = {values}")
+            elif r.random() < 0.5:
                 out.append(f"{name} = {self.int_expr(readable, 2)}")
             else:
                 out.append(f"{name} {r.choice(['+=', '-=', '*='])} {self.int_expr(readable, 1)}")

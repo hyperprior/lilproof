@@ -160,6 +160,27 @@ def missing_field(x: int) -> int:
     return Pair(x).a
 
 
+def tuple_index_not_literal(x: int) -> int:
+    return (x, x)[x]
+
+
+def tuple_index_out_of_range(x: int) -> int:
+    return (x, x)[2]  # noqa: PLE0643 (exercises the rejection)
+
+
+def unpack_wrong_arity(x: int) -> int:
+    a, b = (x, x, x)
+    return a + b
+
+
+def variable_length_tuple(xs: tuple[int, ...]) -> int:
+    return 0
+
+
+def ordered_tuples(x: int) -> int:
+    return 1 if (x, 0) < (x, 1) else 0
+
+
 # The theorems call `TARGET`, which each test points at the function under test.
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
@@ -189,6 +210,11 @@ TARGET = None
         (int_attribute, "only a record's fields"),
         (ordered_records, "compare ints"),
         (missing_field, "does not match Pair's fields"),
+        (tuple_index_not_literal, "with a literal"),
+        (tuple_index_out_of_range, "with a literal"),
+        (unpack_wrong_arity, "can unpack only a tuple of 2"),
+        (variable_length_tuple, "must be annotated"),
+        (ordered_tuples, "compare ints"),
         (truthiness, "expected a bool"),
         (bool_arithmetic, "expected an int"),
         (negative_power, "non-negative integer literal"),
