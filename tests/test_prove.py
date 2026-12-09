@@ -548,10 +548,36 @@ def gcd_of_zero(a: int) -> bool:
     return gcd(a, 0) == a
 
 
+def digits(n: int) -> int:
+    if n < 10:
+        return 1
+    return 1 + digits(n // 10)
+
+
+@theorem
+def at_least_one_digit(n: int) -> bool:
+    return digits(n) >= 1
+
+
+def without_last(xs: list[int]) -> int:
+    if len(xs) == 0:
+        return 0
+    last = xs[-1]
+    return last * last + without_last(xs[:-1])
+
+
+@theorem
+def squares_sum_non_negative(xs: list[int]) -> bool:
+    return without_last(xs) >= 0
+
+
 def test_recursion():
     check(prove(triangle_formula)(triangular), triangle_formula)
     check(prove(factorial_positive)(factorial), factorial_positive)
     check(prove(total_of_two)(total), total_of_two)
+    # measured by `n` (`n // 10`), and by `len(xs)` (`xs[:-1]`)
+    check(prove(at_least_one_digit)(digits), at_least_one_digit)
+    check(prove(squares_sum_non_negative)(without_last), squares_sum_non_negative)
     with pytest.raises(ProofError, match=r"per_step_needs_a_divisor\(n=1, d=0\) raises Zero"):
         check(prove(per_step_needs_a_divisor)(per_step), per_step_needs_a_divisor)
     with pytest.raises(ProofError, match=r"forever: Lean could not prove that it terminates"):

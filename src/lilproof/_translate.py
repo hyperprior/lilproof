@@ -373,17 +373,17 @@ grind_pattern «lilproof'div_sign» => a / b
 -- Python's list indexing and slicing (negative indices count from the end;
 -- slice bounds clamp) and `range`.
 def «lilproof'index» {{α : Type}} (xs : List α) (i : Int) : Nat :=
-  (if i < 0 then i + Int.ofNat xs.length else i).toNat
+  (if i < 0 then i + (xs.length : Int) else i).toNat
 def «lilproof'get» {{α : Type}} [Inhabited α] (xs : List α) (i : Int) : α :=
   xs.getD («lilproof'index» xs i) default
 def «lilproof'clamp» {{α : Type}} (xs : List α) (i : Int) : Nat :=
-  (max 0 (min (Int.ofNat xs.length) (if i < 0 then i + Int.ofNat xs.length else i))).toNat
+  (max 0 (min (xs.length : Int) (if i < 0 then i + (xs.length : Int) else i))).toNat
 def «lilproof'slice» {{α : Type}} (xs : List α) (a b : Int) : List α :=
   (xs.take («lilproof'clamp» xs b)).drop («lilproof'clamp» xs a)
 def «lilproof'drop» {{α : Type}} (xs : List α) (a : Int) : List α :=
   xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
-  (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
+  (List.range (b - a).toNat).map (fun (i : Nat) => a + (i : Int))
 -- `a in b` for strs: `a` occurs in `b` (`"" in s` always holds).
 def «lilproof'infix» (a b : List Char) : Bool :=
   match b with
@@ -408,15 +408,15 @@ def «lilproof'rstrip» (s chars : List Char) : List Char :=
   (s.reverse.dropWhile (fun c => chars.contains c)).reverse
 -- `xs[xs.index(x)] == x`, once `ok` has made sure `x in xs`.
 theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited α] (xs : List α)
-    (x : α) : x ∈ xs → «lilproof'get» xs (Int.ofNat (List.idxOf x xs)) = x := by
+    (x : α) : x ∈ xs → «lilproof'get» xs ((List.idxOf x xs : Nat) : Int) = x := by
   intro h
   have hlt := List.idxOf_lt_length_of_mem h
-  have hn : ¬ (Int.ofNat (List.idxOf x xs) < 0) := Int.not_lt.mpr (Int.natCast_nonneg _)
-  have ht : (Int.ofNat (List.idxOf x xs)).toNat = List.idxOf x xs := rfl
+  have hn : ¬ (((List.idxOf x xs : Nat) : Int) < 0) := Int.not_lt.mpr (Int.natCast_nonneg _)
+  have ht : (((List.idxOf x xs : Nat) : Int)).toNat = List.idxOf x xs := rfl
   simp only [«lilproof'get», «lilproof'index», hn, ite_false, ht]
   rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
   exact List.getElem_idxOf hlt
-grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs (Int.ofNat (List.idxOf x xs))
+grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs ((List.idxOf x xs : Nat) : Int)
 -- Termination of recursive functions: Lean measures each argument by `sizeOf`.
 -- For an `Int` that is about its absolute value; a sublist is no larger than
 -- its list, and smaller when it is shorter.
@@ -702,6 +702,33 @@ def _literal_int(node: ast.expr) -> int | None:
     return None
 
 
+def _shrinks_int(arg: ast.expr, param: str) -> bool:
+    """`param - k` or `param // k` for a literal `k` (at least 1, or 2): nearer 0 for
+    a positive `param`, the case a base case guarding `param <= 0` leaves."""
+    match arg:
+        case ast.BinOp(left=ast.Name(id=name), op=ast.Sub(), right=right) if name == param:
+            k = _literal_int(right)
+            return k is not None and k >= 1
+        case ast.BinOp(left=ast.Name(id=name), op=ast.FloorDiv(), right=right) if name == param:
+            k = _literal_int(right)
+            return k is not None and k >= 2
+    return False
+
+
+def _shrinks_list(arg: ast.expr, param: str) -> bool:
+    """`param[k:]` or `param[:-k]` for a literal `k` of at least 1: shorter unless
+    `param` is empty, the case a base case guarding `len(param) == 0` leaves."""
+    match arg:
+        case ast.Subscript(value=ast.Name(id=name), slice=ast.Slice(lower=lo, upper=hi, step=None)):
+            if name != param:
+                return False
+            low, high = (None if b is None else _literal_int(b) for b in (lo, hi))
+            from_start = lo is not None and hi is None and low is not None and low >= 1
+            from_end = lo is None and hi is not None and high is not None and high <= -1
+            return from_start or from_end
+    return False
+
+
 def _partial_op(node: ast.AST) -> bool:
     """`a / b`, `a // b` or `a % b` where `b` is not a positive literal: raises
     when `b` is 0. (`/` is translated only for `Fraction`s.)"""
@@ -877,12 +904,41 @@ class _Translator:
 
     def termination(self, fn: _Function) -> str:
         """The termination proof of `fn`'s def just translated, if it calls itself.
-        Unfolding the slicing helpers gives the lengths of `xs[1:]` and the like."""
+
+        When every call passes one parameter shrunk the same visible way (`n - 1`,
+        `n // 2`, `xs[1:]`, `xs[:-1]`), that parameter's size is the measure and the
+        proof is arithmetic on it; else Lean guesses a measure from all arguments'
+        `sizeOf`, each step proved by `grind`. Either way Lean checks the proof."""
         if fn.obj not in self.recursed:
             return ""
+        helpers = "«lilproof'drop», «lilproof'slice», «lilproof'clamp»"
+        measure = self.measure(fn)
+        if measure is None:
+            return f"decreasing_by all_goals grind [{helpers}]\n"
+        lengths = f"{helpers}, List.length_drop, List.length_take, Int.reduceLT, ↓reduceIte"
         return (
-            "decreasing_by all_goals grind [«lilproof'drop», «lilproof'slice», «lilproof'clamp»]\n"
+            f"termination_by {measure}\n"
+            f"decreasing_by all_goals first | omega | (simp only [{lengths}]; omega)"
+            f" | grind [{helpers}]\n"
         )
+
+    def measure(self, fn: _Function) -> str | None:
+        """A parameter's size that every call `fn` makes to itself shrinks, if the
+        call's argument shows it syntactically."""
+        calls = [
+            n
+            for s in fn.body
+            for n in ast.walk(s)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == fn.name
+        ]
+        for i, (param, typ) in enumerate(fn.params):
+            if typ == INT and all(_shrinks_int(c.args[i], param) for c in calls):
+                return f"{lean_name(param)}.toNat"
+            if (isinstance(typ, _ListOf) or typ == STR) and all(
+                _shrinks_list(c.args[i], param) for c in calls
+            ):
+                return f"{lean_name(param)}.length"
+        return None
 
     def precondition(self, fn: _Function) -> str:
         """`fn`'s `requires` predicate applied to its parameters, as a `Bool`
@@ -1416,7 +1472,7 @@ class _Translator:
                 return self.ok(fn, v, env)  # the index is a literal, checked when translated
             case ast.Subscript(value=v, slice=i):
                 xs, idx = self.expr(fn, v, env)[0], self.as_int(fn, i, env)
-                n = f"(Int.ofNat (List.length {xs}))"
+                n = f"((List.length {xs} : Nat) : Int)"
                 return _conj(
                     self.ok(fn, v, env), self.int_ok(fn, i, env), f"(-{n} ≤ {idx} ∧ {idx} < {n})"
                 )
@@ -1789,7 +1845,7 @@ class _Translator:
                     part = (
                         f"(Rat.num {code})"
                         if attr == "numerator"
-                        else f"(Int.ofNat (Rat.den {code}))"
+                        else f"((Rat.den {code} : Nat) : Int)"
                     )
                     return part, INT
                 fields = dict(typ.fields) if isinstance(typ, _Record) else {}
@@ -1833,7 +1889,7 @@ class _Translator:
             ):
                 xs, item = self.method_operands(fn, node, env)
                 name = "List.idxOf" if method == "index" else "List.count"
-                return f"(Int.ofNat ({name} {item} {xs}))", INT
+                return f"(({name} {item} {xs} : Nat) : Int)", INT
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords) if not any(
                 isinstance(a, ast.Starred) for a in args
             ) and all(k.arg is not None for k in keywords):
@@ -1898,7 +1954,7 @@ class _Translator:
                 raise self.fail(fn, node, "a generator has no len()")
             code, typ = self.expr(fn, args[0], env)
             source = code if typ == STR else self.items(fn, args[0], env)[0]
-            return f"(Int.ofNat (List.length {source}))", INT
+            return f"((List.length {source} : Nat) : Int)", INT
         if callee in (builtins.any, builtins.all) and len(args) == 1:
             if not isinstance(args[0], (ast.GeneratorExp, ast.ListComp)):
                 raise self.fail(fn, node, f"{name} needs a comprehension of bools")
@@ -2098,8 +2154,10 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
         # Facts about whole lists often need induction on a list, and facts
         # about a recursive function induction following its recursion.
         lists = [lean_name(p) for p, t in thm.params if isinstance(t, _ListOf)]
-        tries = [tactic, *(f"(induction {xs} <;> {tactic})" for xs in lists)]
-        tries += [f"(fun_induction {f} <;> {tactic})" for f in tr.recursive]
+        # Recursion first: induction following it fits a recursive function best, and
+        # every failed attempt spends the proof's shared time budget.
+        tries = [tactic, *(f"(fun_induction {f} <;> {tactic})" for f in tr.recursive)]
+        tries += [f"(induction {xs} <;> {tactic})" for xs in lists]
         if len(tries) > 1:
             tactic = "first | " + " | ".join(tries)
     head = f"theorem {lean_name(thm.name)} :"
