@@ -235,6 +235,32 @@ theorem «lilproof'fdiv_mono» (a c b : Int) : 0 < b → a ≤ c → Int.fdiv a 
   rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt hb)]
   exact Int.ediv_le_ediv hb h
 grind_pattern «lilproof'fdiv_mono» => Int.fdiv a b, Int.fdiv c b
+-- `min(xs)` and `max(xs)` bound every element (`getD`'s default is unreachable:
+-- they raise on `[]`).
+theorem «lilproof'min_le» (xs : List Int) (x : Int) : x ∈ xs → (xs.min?).getD 0 ≤ x := by
+  intro h
+  cases hm : xs.min? with
+  | none => simp_all
+  | some a => exact (List.le_min?_iff hm).mp (Int.le_refl a) x h
+grind_pattern «lilproof'min_le» => x ∈ xs, xs.min?
+theorem «lilproof'le_max» (xs : List Int) (x : Int) : x ∈ xs → x ≤ (xs.max?).getD 0 := by
+  intro h
+  cases hm : xs.max? with
+  | none => simp_all
+  | some a => exact (List.max?_le_iff hm).mp (Int.le_refl a) x h
+grind_pattern «lilproof'le_max» => x ∈ xs, xs.max?
+theorem «lilproof'rat_min_le» (xs : List Rat) (x : Rat) : x ∈ xs → (xs.min?).getD 0 ≤ x := by
+  intro h
+  cases hm : xs.min? with
+  | none => simp_all
+  | some a => exact (List.le_min?_iff hm).mp Rat.le_refl x h
+grind_pattern «lilproof'rat_min_le» => x ∈ xs, xs.min?
+theorem «lilproof'rat_le_max» (xs : List Rat) (x : Rat) : x ∈ xs → x ≤ (xs.max?).getD 0 := by
+  intro h
+  cases hm : xs.max? with
+  | none => simp_all
+  | some a => exact (List.max?_le_iff hm).mp Rat.le_refl x h
+grind_pattern «lilproof'rat_le_max» => x ∈ xs, xs.max?
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -314,6 +340,17 @@ def «lilproof'drop» {{α : Type}} (xs : List α) (a : Int) : List α :=
   xs.drop («lilproof'clamp» xs a)
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
+-- `xs[xs.index(x)] == x`, once `ok` has made sure `x in xs`.
+theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited α] (xs : List α)
+    (x : α) : x ∈ xs → «lilproof'get» xs (Int.ofNat (List.idxOf x xs)) = x := by
+  intro h
+  have hlt := List.idxOf_lt_length_of_mem h
+  have hn : ¬ (Int.ofNat (List.idxOf x xs) < 0) := Int.not_lt.mpr (Int.natCast_nonneg _)
+  have ht : (Int.ofNat (List.idxOf x xs)).toNat = List.idxOf x xs := rfl
+  simp only [«lilproof'get», «lilproof'index», hn, ite_false, ht]
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
+  exact List.getElem_idxOf hlt
+grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs (Int.ofNat (List.idxOf x xs))
 """
 
 
@@ -732,6 +769,11 @@ class _Translator:
                 ):
                     self.partials[fn.obj] = True  # a zero divisor, an IndexError, a None
                     break
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr == "index":
+                        self.partials[fn.obj] = True  # ValueError when absent
+                        break
+                    continue
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                     try:
                         callee = self.resolve(fn, node, node.func.id)
@@ -1209,6 +1251,11 @@ class _Translator:
                     cond = self.expect(fn, test, env, PROP)
                     branch = f"(if {cond} then {yes or 'True'} else {no or 'True'})"
                 return _conj(self.ok(fn, test, env), branch)
+            case ast.Call(func=ast.Attribute(value=v, attr=method), args=[x]):
+                # `xs.index(x)` raises ValueError when `x` is not in `xs`.
+                xs, item = self.method_operands(fn, node, env)
+                absent = f"({item} ∈ {xs})" if method == "index" else None
+                return _conj(self.ok(fn, v, env), self.ok(fn, x, env), absent)
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords):
                 # Every argument is evaluated, `implies`'s included.
                 callee = self.resolve(fn, node, name)
@@ -1548,11 +1595,25 @@ class _Translator:
                 if attr not in fields:
                     raise self.fail(fn, node, "only a record's fields can be read")
                 return _from_value(f"({typ}.{lean_name(attr)} {code})", fields[attr])
+            case ast.Call(func=ast.Attribute(attr=method), args=[_], keywords=[]) if method in (
+                "index",
+                "count",
+            ):
+                xs, item = self.method_operands(fn, node, env)
+                name = "List.idxOf" if method == "index" else "List.count"
+                return f"(Int.ofNat ({name} {item} {xs}))", INT
             case ast.Call(func=ast.Name(id=name), args=args, keywords=keywords) if not any(
                 isinstance(a, ast.Starred) for a in args
             ) and all(k.arg is not None for k in keywords):
                 return self.call(fn, node, name, args, keywords, env)
         raise self.fail(fn, node, "unsupported expression")
+
+    def method_operands(self, fn: _Function, node: ast.Call, env: _Env) -> tuple[str, str]:
+        """`xs` and `x` in `xs.index(x)` or `xs.count(x)`: a list, and an item of its type."""
+        xs, typ = self.expr(fn, node.func.value, env)
+        if not isinstance(typ, _ListOf):
+            raise self.fail(fn, node, "only a list's `index` and `count` methods are supported")
+        return xs, self.expect(fn, node.args[0], env, typ.elem)
 
     def call(
         self,

@@ -18,7 +18,7 @@ uv run python examples/clamp.py
 | [`nulls.py`](nulls.py) | `int \| None`: cleaning missing ages, proved; arithmetic on a value that may be None raises `TypeError` |
 | [`orders.py`](orders.py) | frozen dataclasses as rows: pricing an order never goes negative, coupons only lower it |
 | [`ratios.py`](ratios.py) | `Fraction`: a mean stays between its inputs; min-max scaling lands in [0, 1] |
-| [`ml.py`](ml.py) | ML preprocessing and metrics: one-hot encoding, bucketing, a train/test split, a confusion matrix, precision and accuracy in [0, 1] |
+| [`ml.py`](ml.py) | ML preprocessing and metrics: one-hot encoding, bucketing, a train/test split, label encoding, min-max scaling of a column, a confusion matrix, precision and accuracy in [0, 1] |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so the examples run without Lean

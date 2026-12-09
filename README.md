@@ -114,7 +114,8 @@ of those, built from:
 | `Fraction(a, b)`, `Fraction(a)`; `+ - * /`, `//`, `%`, `**`, comparisons, `abs`, `.numerator`, `.denominator`, with ints mixed in; `sum(xs, Fraction(0))` | `Rat`, ints cast into it |
 | `xs[i]`, `xs[a:b]` (negative indices count from the end; slice bounds clamp) | helpers with Python's rules |
 | `[f(x) for x in xs if p(x)]`, and generators in `sum`, `min`, `max`, `any`, `all` | `List.filter`, `List.map`, folds |
-| `min(xs)`, `max(xs)` (of ints) | `List.min?`, `List.max?` |
+| `min(xs)`, `max(xs)` (of ints or Fractions) | `List.min?`, `List.max?` |
+| `xs.index(x)` (raises `ValueError` when absent), `xs.count(x)` | `List.idxOf`, `List.count` |
 | `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
 | `for x in xs:` updating locals (no `break`, `continue`, `return`, or `else`) | `List.foldl` over a tuple of the locals it changes |
 
@@ -136,7 +137,7 @@ examples of each feature.
 ### Code that can raise
 
 Some operations raise: `x // y`, `x % y` and `Fraction` division when `y` is 0 (`ZeroDivisionError`; Lean would
-return 0), `xs[i]` out of range (`IndexError`), `min` and `max` of an empty list
+return 0), `xs[i]` out of range (`IndexError`), `min` and `max` of an empty list and `xs.index(x)` for an absent `x`
 (`ValueError`), arithmetic or `<` on an `int | None` that is None (`TypeError`). So a theorem
 that may raise also claims that it never does: lilproof proves
 that evaluating the theorem raises nothing, following Python's short-circuiting, and then

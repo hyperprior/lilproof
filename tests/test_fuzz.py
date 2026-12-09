@@ -51,6 +51,7 @@ class Generator:
 
         kinds = ["arith", "arith", "neg", "pow", "div", "abs", "minmax", "ifexp"]
         kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple", "fraction"]
+        kinds.append("method")
         if self.int_helpers:
             kinds.append("call")
         match r.choice(kinds):
@@ -100,6 +101,9 @@ class Generator:
                 return (
                     f"({sub()}, {self.optional(names, depth - 1)}, {self.bool_expr(names, 0)})[0]"
                 )
+            case "method":  # `index` raises ValueError when absent
+                method = r.choice(["index", "count"])
+                return f"{self.list_expr(names, depth - 1)}.{method}({sub()})"
             case "fraction":
                 q = self.frac_expr(names, depth - 1)
                 match r.choice(["floordiv", "numerator", "denominator"]):

@@ -80,6 +80,39 @@ def split(keys: list[int]) -> tuple[list[int], list[int]]:
     return [k for k in keys if not in_test(k)], [k for k in keys if in_test(k)]
 
 
+# Label encoding: a label's position in the vocabulary, and back.
+
+
+def decoding_inverts_encoding(label: int, labels: list[int]) -> bool:
+    if label not in labels:
+        return True  # `labels.index` raises ValueError
+    return decode(encode(label, labels), labels) == label
+
+
+def encode(label: int, labels: list[int]) -> int:
+    return labels.index(label)
+
+
+@prove(decoding_inverts_encoding)
+def decode(code: int, labels: list[int]) -> int:
+    return labels[code]
+
+
+# Min-max scaling of a whole column against its own minimum and maximum.
+
+
+def scaled_values_in_unit_interval(xs: list[int]) -> bool:
+    if len(xs) == 0 or min(xs) == max(xs):
+        return True  # `min` raises on [], and the scale divides by max - min
+    return all(0 <= v <= 1 for v in min_max_scale(xs))
+
+
+@prove(scaled_values_in_unit_interval)
+def min_max_scale(xs: list[int]) -> list[Fraction]:
+    lo, hi = min(xs), max(xs)
+    return [Fraction(x - lo, hi - lo) for x in xs]
+
+
 # Metrics from a confusion matrix.
 
 
@@ -139,3 +172,4 @@ if __name__ == "__main__":
     c = confusion(pairs)
     print(one_hot(2, 4), bucket(17, 5), split([3, 10, 11, 21]))
     print(c, precision(c), accuracy(c))  # ... 1/2 3/5
+    print(decode(encode(30, [10, 20, 30]), [10, 20, 30]), min_max_scale([2, 4, 6]))

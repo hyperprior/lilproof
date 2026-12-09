@@ -333,6 +333,11 @@ def facts() -> bool:
         and Fraction(6, 2) == 3
         and average([Fraction(1), Fraction(2)]) == Fraction(3, 2)
         and min([Fraction(1), Fraction(-1, 3)]) == Fraction(-1, 3)
+        and [3, 1, 3].index(3) == 0
+        and [3, 1, 3].index(1) == 1
+        and [3, 1, 3].count(3) == 2
+        and [None, 1].index(1) == 1
+        and [Pt(1, 2), Pt(0, 0)].index(Pt(0, 0)) == 1
     )
 
 
@@ -491,6 +496,20 @@ def test_fractions():
     with pytest.raises(ProofError, match="returns False") as e:
         prove(average_is_non_negative)(average)
     assert average(e.value.counterexample["xs"]) < 0
+
+
+def position(x: int, xs: list[int]) -> int:
+    return xs.index(x)
+
+
+def position_is_valid(x: int, xs: list[int]) -> bool:
+    return 0 <= position(x, xs) < len(xs)
+
+
+def test_list_index():
+    with pytest.raises(ProofError, match="raises ValueError") as e:
+        prove(position_is_valid)(position)
+    assert e.value.counterexample["x"] not in e.value.counterexample["xs"]
 
 
 LIMIT: Final = 10
