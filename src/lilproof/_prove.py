@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import atexit
 import fractions
+import functools
 import hashlib
+import inspect
 import itertools
 import math
 import os
@@ -69,6 +71,33 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
     return decorator
 
 
+class PreconditionError(ValueError):
+    """A function decorated with `requires` was called on inputs its predicate rejects."""
+
+
+def requires(predicate: Callable[..., bool]) -> Callable[[F], F]:
+    """Check `predicate` on every call's arguments, raising PreconditionError when it
+    is False: a theorem `implies(predicate(...), ...)` assumes it; this enforces it.
+
+    `predicate` takes the function's parameters and returns `bool`. Proofs of
+    code that calls the function account for the check: such a call raises
+    unless the predicate holds, so a theorem about it must show it does.
+    """
+
+    def decorator(func: F) -> F:
+        @functools.wraps(func)
+        def checked(*args: object) -> object:
+            if not predicate(*args):
+                call = f"{func.__qualname__}({', '.join(map(repr, args))})"
+                raise PreconditionError(f"{call} does not satisfy {predicate.__qualname__}")
+            return func(*args)
+
+        checked.__lilproof_requires__ = predicate
+        return checked  # type: ignore[return-value]
+
+    return decorator
+
+
 def _check(program: Program, func: types.FunctionType, theorem: types.FunctionType) -> None:
     mode = os.environ.get("LILPROOF")
     if mode not in ("check", "prune"):
@@ -80,7 +109,7 @@ def _check(program: Program, func: types.FunctionType, theorem: types.FunctionTy
         _usage.failed = True
         raise
     _usage.used.add(record.resolve())
-    _usage.modules.add((record.parent.resolve(), Path(func.__code__.co_filename).stem))
+    _usage.modules.add((record.parent.resolve(), _module(func).stem))
 
 
 def _prove_or_reuse(
@@ -94,7 +123,7 @@ def _prove_or_reuse(
     if recorded and not check:
         return record
 
-    module_dir = Path(func.__code__.co_filename).parent
+    module_dir = _module(func).parent
     try:
         result = _lean.run(source, module_dir if module_dir.is_dir() else None)
     except _lean.LeanNotFound as e:
@@ -124,8 +153,13 @@ def _prove_or_reuse(
     return record
 
 
+def _module(func: types.FunctionType) -> Path:
+    """The file `func` is defined in (inside any `requires` wrapper)."""
+    return Path(inspect.unwrap(func).__code__.co_filename)
+
+
 def _record_path(func: types.FunctionType, theorem: types.FunctionType, source: str) -> Path:
-    module = Path(func.__code__.co_filename)
+    module = _module(func)
     directory = Path(os.environ.get("LILPROOF_DIR") or module.parent / ".lilproof")
     digest = hashlib.sha256(source.encode()).hexdigest()[:16]
     return directory / f"{_record_stem(module, func, theorem)}.{digest}.lean"

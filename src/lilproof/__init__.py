@@ -11,7 +11,16 @@ def clamp(lo: int, hi: int, x: int) -> int:
 """
 
 from ._lean import LeanNotFound
-from ._prove import ProofError, prove, to_lean
+from ._prove import PreconditionError, ProofError, prove, requires, to_lean
 from ._translate import Unsupported, implies
 
-__all__ = ["LeanNotFound", "ProofError", "Unsupported", "implies", "prove", "to_lean"]
+__all__ = [
+    "LeanNotFound",
+    "PreconditionError",
+    "ProofError",
+    "Unsupported",
+    "implies",
+    "prove",
+    "requires",
+    "to_lean",
+]

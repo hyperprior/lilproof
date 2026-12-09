@@ -7,7 +7,7 @@ from typing import Final, NamedTuple
 
 import pytest
 
-from lilproof import Unsupported, to_lean
+from lilproof import Unsupported, requires, to_lean
 
 LIMIT = 10
 SCALE: Final = 3
@@ -198,6 +198,19 @@ def fraction_sum(x: int) -> int:
     return sum([Fraction(x)]).numerator
 
 
+def wrong_precondition(x: int, y: int) -> bool:
+    return x > y
+
+
+@requires(wrong_precondition)
+def checked(x: int) -> int:
+    return x
+
+
+def calls_checked(x: int) -> int:
+    return checked(x)
+
+
 # The theorems call `TARGET`, which each test points at the function under test.
 def one_arg(x: int) -> bool:
     return TARGET(x) == TARGET(x)
@@ -235,6 +248,7 @@ TARGET = None
         (int_where_fraction, "expected a Fraction, not an int"),
         (mixed_max, "ints and Fractions mixed"),
         (fraction_sum, "with a start"),
+        (calls_checked, "must take checked's parameters"),
         (truthiness, "expected a bool"),
         (bool_arithmetic, "expected an int"),
         (negative_power, "non-negative integer literal"),

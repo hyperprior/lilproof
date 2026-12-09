@@ -6,7 +6,7 @@ import pytest
 from conftest import needs_lean
 
 import lilproof._lean
-from lilproof import LeanNotFound, ProofError, implies, prove
+from lilproof import LeanNotFound, PreconditionError, ProofError, implies, prove, requires
 
 pytestmark = needs_lean
 
@@ -510,6 +510,46 @@ def test_list_index():
     with pytest.raises(ProofError, match="raises ValueError") as e:
         prove(position_is_valid)(position)
     assert e.value.counterexample["x"] not in e.value.counterexample["xs"]
+
+
+def is_sane(o: Order) -> bool:
+    return o.quantity >= 0 and o.unit_price >= 0
+
+
+@requires(is_sane)
+def subtotal(o: Order) -> int:
+    return o.quantity * o.unit_price
+
+
+def batch(orders: list[Order]) -> int:
+    return sum(subtotal(o) for o in orders)
+
+
+def batch_is_non_negative(orders: list[Order]) -> bool:
+    return batch(orders) >= 0
+
+
+def sane_batch_is_non_negative(orders: list[Order]) -> bool:
+    if not all(is_sane(o) for o in orders):
+        return True  # `subtotal` would raise PreconditionError
+    return batch(orders) >= 0
+
+
+def subtotal_doubled_is_even(o: Order) -> bool:
+    return subtotal(o) * 2 % 2 == 0  # true of every product, but the call can raise
+
+
+def test_requires():
+    assert subtotal(Order(2, 3, False, None, [])) == 6
+    with pytest.raises(PreconditionError, match="does not satisfy is_sane"):
+        subtotal(Order(-1, 3, False, None, []))
+    # A caller's proof accounts for the check: unguarded, it raises.
+    with pytest.raises(ProofError, match="raises PreconditionError"):
+        prove(batch_is_non_negative)(batch)
+    prove(sane_batch_is_non_negative)(batch)
+    # So does a proof of the checked function itself, though the body never raises.
+    with pytest.raises(ProofError, match="raises PreconditionError"):
+        prove(subtotal_doubled_is_even)(subtotal)
 
 
 LIMIT: Final = 10

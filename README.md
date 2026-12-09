@@ -151,6 +151,22 @@ ProofError: ratio.py:9: bounded: false: bounded(a=0, b=0) raises ZeroDivisionErr
 Guard the division the way the code would: `b == 0 or total(a, b) <= a`. `implies(p, q)` is
 an ordinary call, so it evaluates `q` even when `p` is false: it cannot guard.
 
+### Checking preconditions at runtime
+
+A theorem `implies(is_sane(o), ...)` holds only for sane inputs, and nothing makes real data
+sane. `@requires(is_sane)` checks the predicate on every call and raises
+`PreconditionError` (a `ValueError`) when it is False:
+
+```python
+@requires(is_sane)
+@prove(non_negative_total)
+def line_total(o: Order) -> int:
+    return o.quantity * o.unit_price
+```
+
+Proofs of code that calls `line_total` account for the check: the call raises unless
+`is_sane` holds, so their theorems must establish it, as for any code that can raise.
+
 ## What is proved, and what is trusted
 
 The theorem is proved, by Lean's kernel, about the Lean translation of your Python source.

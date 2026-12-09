@@ -154,6 +154,7 @@ class _Function:
     body: list[ast.stmt]
     assigned: frozenset[str]
     origin: Origin
+    requires: types.FunctionType | None = None  # checked on each call (`lilproof.requires`)
 
 
 @dataclass
@@ -661,15 +662,21 @@ class _Translator:
         self.helpers: set[str] = set()  # header defs the generated code uses
 
     def function(self, fn: object) -> _Function:
-        if fn not in self.parsed:
-            f = _parse(fn)
+        # A function wrapped by `requires` is translated as itself, with its
+        # precondition: a call raises PreconditionError when it is False.
+        pre = getattr(fn, "__lilproof_requires__", None)
+        raw = fn.__wrapped__ if pre is not None else fn
+        if raw not in self.parsed:
+            f = _parse(raw)
             other = self.lean_names.setdefault(f.name, f.obj)
             if other is not f.obj:
                 raise Unsupported(f"{f.origin}: two different functions are both named `{f.name}`")
             self.parsed[f.obj] = f
             for _, t in [*f.params, ("", f.returns)]:
                 self.declare(t)
-        return self.parsed[fn]
+        if pre is not None and self.parsed[raw].requires is None:
+            self.parsed[raw] = dataclasses.replace(self.parsed[raw], requires=pre)
+        return self.parsed[raw]
 
     def declare(self, typ: str) -> None:
         """Emit the `structure`s that `typ` mentions."""
@@ -738,11 +745,27 @@ class _Translator:
         if self.partial(fn):
             with self.mode(ok=True):
                 ok = self.translate(fn, env)
+            if fn.requires is not None:
+                ok = _band(self.precondition(fn), ok)
             name = lean_name(f"{fn.name}'ok")
             self.defs[fn.obj, "ok"] = Declaration(
                 fn.origin, f"def {name}{binders} : Bool :=\n  {ok}\n"
             )
             self.def_names.append(name)
+
+    def precondition(self, fn: _Function) -> str:
+        """`fn`'s `requires` predicate applied to its parameters, as a `Bool`
+        (and, first, that evaluating it raises nothing)."""
+        pre = self.function(fn.requires)
+        if [t for _, t in pre.params] != [t for _, t in fn.params] or pre.returns != PROP:
+            raise Unsupported(
+                f"{pre.origin}: a precondition must take {fn.name}'s parameters and return bool"
+            )
+        self.define(pre)
+        args = "".join(f" {lean_name(p)}" for p, _ in fn.params)
+        ok_name = lean_name(f"{pre.name}'ok")
+        ok = f"({ok_name}{args})" if self.partial(pre) else None
+        return _band(ok, f"({lean_name(pre.name)}{args})")
 
     @contextlib.contextmanager
     def mode(self, *, ok: bool) -> Iterator[None]:
@@ -758,7 +781,7 @@ class _Translator:
         if fn.obj not in self.partials:
             # An `int | None` may be used as an int, which raises on None.
             # (Recursion is rejected elsewhere; the entry also guards against it.)
-            self.partials[fn.obj] = any(t == OPT for _, t in fn.params)
+            self.partials[fn.obj] = fn.requires is not None or any(t == OPT for _, t in fn.params)
             for node in (n for s in fn.body for n in ast.walk(s)):
                 if self.partials[fn.obj]:
                     break
@@ -1765,7 +1788,7 @@ class _Translator:
                     return self.target
                 raise self.fail(fn, node, f"`{name}` is not defined yet") from None
         g = fn.obj.__globals__
-        if name == self.target.__name__ and g is self.target.__globals__:
+        if name == self.target.__name__ and g is inspect.unwrap(self.target).__globals__:
             return self.target
         if name in g:
             return g[name]
