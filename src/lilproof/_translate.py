@@ -1567,7 +1567,9 @@ class _Translator:
         """`all` (`keep_going`=True) or `any` of a generator: Python evaluates the
         elements in order and stops at the first value that is not `keep_going`, so
         an element (its `if`s, then its value) must raise nothing only if every
-        element before it let evaluation go on. A right fold over the elements."""
+        element before it let evaluation go on: a right fold over the elements.
+        It holds whenever every element raises nothing, which proofs find easier
+        to show, so that comes first, as an alternative."""
         source, inner, var = self.generator(fn, node, env, filtered=False)
         ifs = node.generators[0].ifs
         oks = [self.ok(fn, c, inner) for c in ifs]
@@ -1579,11 +1581,14 @@ class _Translator:
         go_on = f"({rest} = true)"
         value = self.expect(fn, node.elt, inner, PROP)
         stops = f"({value} → {go_on})" if keep_going else f"(¬{value} → {go_on})"
-        acc = _conj(elt_ok, stops)
+        until, every = _conj(elt_ok, stops), elt_ok
         for c, ok in reversed(list(zip(ifs, oks))):
-            acc = _conj(ok, f"(if {self.expect(fn, c, inner, PROP)} then {acc} else {go_on})")
-        each = f"((List.foldr (fun {var} {rest} => decide {acc}) true {source}) = true)"
-        return _conj(source_ok, each)
+            cond = self.expect(fn, c, inner, PROP)
+            until = _conj(ok, f"(if {cond} then {until} else {go_on})")
+            every = _conj(ok, None if every is None else f"({cond} → {every})")
+        until = f"((List.foldr (fun {var} {rest} => decide {until}) true {source}) = true)"
+        every = f"((List.all {source} (fun {var} => decide {every})) = true)"
+        return _conj(source_ok, f"({every} ∨ {until})")
 
     def generator(
         self,
