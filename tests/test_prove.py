@@ -575,6 +575,97 @@ def squares_sum_non_negative(xs: list[int]) -> bool:
     return without_last(xs) >= 0
 
 
+def thirds(n: int) -> tuple[list[int], list[int]]:
+    return [i for i in range(n) if i % 3 != 0], [i for i in range(n) if i % 3 == 0]
+
+
+@theorem
+def thirds_partition_the_range(n: int) -> bool:
+    rest, every_third = thirds(n)
+    return all((i in rest) != (i in every_third) for i in range(n))
+
+
+@theorem
+def thirds_sizes_add_up(n: int) -> bool:
+    rest, every_third = thirds(n)
+    return len(rest) + len(every_third) == max(n, 0)
+
+
+def mean_of(xs: list[Fraction]) -> Fraction:
+    return sum(xs, Fraction(0)) / len(xs)
+
+
+@theorem
+def a_mean_is_between_min_and_max(xs: list[Fraction]) -> bool:
+    if len(xs) == 0:
+        return True
+    return min(xs) <= mean_of(xs) <= max(xs)
+
+
+def indicator(k: int, n: int) -> list[int]:
+    return [1 if i == k else 0 for i in range(n)]
+
+
+@theorem
+def indicator_sum(k: int, n: int) -> bool:
+    return sum(indicator(k, n)) == (1 if 0 <= k < n else 0)
+
+
+@theorem
+def indicator_sums_to_one(k: int, n: int) -> bool:
+    if not 0 <= k < n:
+        return True
+    return sum(indicator(k, n)) == 1
+
+
+@theorem
+def indicator_is_never_negative(k: int, n: int) -> bool:
+    return sum(indicator(k, n)) > 0  # false for k outside range(n)
+
+
+def test_facts_about_ranges_by_induction_on_their_bound():
+    check(prove(thirds_partition_the_range)(thirds), thirds_partition_the_range)
+    check(prove(thirds_sizes_add_up)(thirds), thirds_sizes_add_up)
+
+
+def test_mean_between_min_and_max():
+    check(prove(a_mean_is_between_min_and_max)(mean_of), a_mean_is_between_min_and_max)
+
+
+def test_lemmas_proved_first_and_used():
+    # Induction needs the general statement; the specific one follows from it.
+    check(prove(indicator_sums_to_one, using=[indicator_sum])(indicator), indicator_sums_to_one)
+    with pytest.raises(ProofError, match=r"indicator_is_never_negative\(k=0, n=0\) returns False"):
+        check(
+            prove(indicator_sums_to_one, using=[indicator_is_never_negative])(indicator),
+            indicator_sums_to_one,
+        )
+
+
+def bumped(x: int) -> int:
+    return x + 1
+
+
+def bump_twice(x: int) -> int:
+    return bumped(bumped(x))
+
+
+@theorem
+def bump_twice_is_monotone(x: int) -> bool:
+    return bump_twice(x) > x
+
+
+@theorem
+def bump_twice_adds_two(x: int) -> bool:
+    # Reaches `bumped` only through `bump_twice`, which the lemma translated first,
+    # and calls the lemma as a function as well.
+    return bump_twice_is_monotone(x) and bump_twice(x) == x + 2
+
+
+def test_lemmas_share_helpers_and_may_be_called():
+    check(prove(bump_twice_adds_two, using=[bump_twice_is_monotone])(bumped), bump_twice_adds_two)
+
+
 def test_recursion():
     check(prove(triangle_formula)(triangular), triangle_formula)
     check(prove(factorial_positive)(factorial), factorial_positive)

@@ -51,9 +51,10 @@ Start from the closest one to your domain.
 
 - `@theorem`: marks a claim. Rejected at decoration: missing annotations, defaults,
   `*args`/`**kwargs`/keyword-only parameters, a return not annotated `bool`, lambdas.
-- `@prove(theorem, tactic=None)`: registers the claim; returns the function unchanged.
-  Raises `TypeError` at once if `theorem` is not marked `@theorem`; everything else is
-  reported by `lilproof check`.
+- `@prove(theorem, tactic=None, using=())`: registers the claim; returns the function
+  unchanged. `using` lists other `@theorem`s (lemmas) proved first, in order, and then
+  available to this proof. Raises `TypeError` at once if any is not marked `@theorem`;
+  everything else is reported by `lilproof check`.
 - `check(func, *theorems)`: proves `func`'s registered claims now (all, or the ones given),
   as `lilproof check` does. Raises `ProofError` when a proof fails, `Unsupported` for code
   outside the subset, `LeanNotFound` with no Lean and no record.
@@ -113,10 +114,14 @@ Guard exactly the inputs the code cannot handle: `b == 0 or total(a, b) <= a`.
   for that input: fix the function, or narrow the theorem (a precondition).
 - `false: name(x=...) raises SomeError`: evaluating the theorem raises; add a guard.
 - `Lean could not prove name, and no counterexample was found`: maybe true, but the proof
-  needs help. Try, in order: split the claim into smaller theorems; for loops, state an
-  invariant with an `assert` as the last statement of the loop body (lilproof proves it and
-  uses it after the loop); pass `tactic=` with Lean tactics. The error lists Lean's messages,
-  each mapped to the Python function it is about, then the generated Lean.
+  needs help. Try, in order: split the claim into smaller theorems; state the general fact
+  it follows from as its own `@theorem` and pass it with `using=` (induction often needs a
+  stronger statement than the claim: prove `sum(xs) <= len(xs) * max(xs)` before a claim
+  about a mean); for loops, state an invariant with an `assert` as the last statement of the
+  loop body (lilproof proves it and uses it after the loop); pass `tactic=` with Lean
+  tactics. The error lists Lean's messages, each mapped to the Python function it is about,
+  then the generated Lean. A lemma Lean rejects is searched for a counterexample too, and
+  reported as false when sampling finds one.
 - `Lean could not prove that it terminates`: a recursive call does not pass an argument that
   shrinks toward a base case on every path.
 - `Unsupported: file:line: ...`: the construct is outside the subset; the message names it.
@@ -128,8 +133,11 @@ Guard exactly the inputs the code cannot handle: `b == 0 or total(a, b) <= a`.
 ## Proof tactics
 
 The default proof is `grind` told to unfold every translated function, with lemmas about
-signs of products, squares, division and remainders. For theorems about lists it also tries
-induction on each list, and for recursive functions induction following the recursion.
+signs and monotonicity of products, squares, division and remainders, `min`/`max`/`sum`/
+`len` of lists, list membership, indexing and `range`. It also tries induction on each list
+parameter, induction following a recursive function's recursion, and (when a `range` is
+involved) induction on each int parameter. Theorems mentioning fewer functions prove faster:
+grind unfolds everything the theorem reaches.
 `tactic="..."` replaces it with any Lean 4 tactic script, indented like a docstring.
 `sorry`, `native_decide` and nonstandard axioms are rejected: the kernel must check the proof.
 

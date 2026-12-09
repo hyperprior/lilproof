@@ -22,8 +22,8 @@ uv run python examples/false_theorem.py
 | [`nulls.py`](nulls.py) | `int \| None`: cleaning missing ages, proved; arithmetic on a value that may be None raises `TypeError` |
 | [`orders.py`](orders.py) | frozen dataclasses as rows: pricing an order never goes negative, coupons only lower it |
 | [`ratios.py`](ratios.py) | `Fraction`: a mean stays between its inputs; min-max scaling lands in [0, 1] |
-| [`ml.py`](ml.py) | ML preprocessing and metrics: one-hot encoding, bucketing, a train/test split, label encoding, min-max scaling of a column, a confusion matrix, precision and accuracy in [0, 1] |
-| [`iris.py`](iris.py) | an end-to-end ML pipeline on [`data/iris.csv`](data/iris.csv): parsing decimals into exact `Fraction`s, records, a nearest-centroid classifier (the prediction is a trained species and no centroid is nearer), a train/test split and accuracy in [0, 1]; 96% held-out accuracy |
+| [`ml.py`](ml.py) | ML preprocessing and metrics: one-hot encoding (it sums to 1, via a general lemma passed with `using=`), bucketing, a train/test split, label encoding, min-max scaling of a column, a confusion matrix, precision and accuracy in [0, 1] |
+| [`iris.py`](iris.py) | an end-to-end ML pipeline on [`data/iris.csv`](data/iris.csv): parsing decimals into exact `Fraction`s, records, centroids (each coordinate between its points' extremes, via an averaging lemma), a nearest-centroid classifier (the prediction is a trained species and no centroid is nearer), a split that puts every flower on exactly one side, and accuracy in [0, 1]; 96% held-out accuracy |
 | [`false_theorem.py`](false_theorem.py) | the `ProofError` and counterexample for a false theorem |
 
 The proofs are recorded in [`.lilproof/`](.lilproof), so checking them needs no Lean.

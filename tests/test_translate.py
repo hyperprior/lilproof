@@ -338,6 +338,8 @@ def test_prove_takes_only_theorems():
         prove(unmarked)
     with pytest.raises(TypeError, match="`unmarked` is not a theorem"):
         to_lean(unmarked, unmarked)
+    with pytest.raises(TypeError, match="`unmarked` is not a theorem"):
+        prove(one_arg, using=[unmarked])
 
 
 @pytest.mark.parametrize(

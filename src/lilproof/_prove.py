@@ -14,7 +14,7 @@ import os
 import random
 import re
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TypeVar
 
@@ -93,28 +93,40 @@ def _require_theorem(func: Callable[..., bool]) -> None:
 
 
 def to_lean(
-    func: Callable[..., int | bool], theorem: Callable[..., bool], *, tactic: str | None = None
+    func: Callable[..., int | bool],
+    theorem: Callable[..., bool],
+    *,
+    tactic: str | None = None,
+    using: Sequence[Callable[..., bool]] = (),
 ) -> str:
-    """The Lean source `@prove(theorem, tactic=tactic)` checks for `func`, as one
-    file (the header it imports inlined)."""
-    _require_theorem(theorem)
-    return translate(func, theorem, tactic).standalone
+    """The Lean source `@prove(theorem, tactic=tactic, using=using)` checks for
+    `func`, as one file (the header it imports inlined)."""
+    for t in (theorem, *using):
+        _require_theorem(t)
+    return translate(func, theorem, tactic, tuple(using)).standalone
 
 
 @dataclasses.dataclass(frozen=True)
 class Proof:
-    """A `@prove(theorem, tactic=tactic)` on `func`, proved by `lilproof check`."""
+    """A `@prove(theorem, tactic=tactic, using=lemmas)` on `func`, proved by
+    `lilproof check`."""
 
     func: Callable[..., object]
     theorem: Callable[..., bool]
     tactic: str | None
+    lemmas: tuple[Callable[..., bool], ...] = ()
 
 
 # Every `@prove` this process has run, in order.
 _registry: list[Proof] = []
 
 
-def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callable[[F], F]:
+def prove(
+    theorem: Callable[..., bool],
+    *,
+    tactic: str | None = None,
+    using: Sequence[Callable[..., bool]] = (),
+) -> Callable[[F], F]:
     """Claim that `theorem`, a function decorated with `@theorem`, returns True for
     every argument; `lilproof check` has Lean prove it.
 
@@ -122,11 +134,16 @@ def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callabl
     returned unchanged, and nothing is translated, proved or read from disk.
     `tactic` replaces the default proof, `grind` told to unfold every translated
     function. Its indentation is cleaned like a docstring's.
+
+    `using` lists other theorems, lemmas, proved first (in order, each with the
+    default proof) and then available to this proof: a general fact the theorem
+    is a case of, or a stronger statement whose induction goes through.
     """
-    _require_theorem(theorem)
+    for t in (theorem, *using):
+        _require_theorem(t)
 
     def decorator(func: F) -> F:
-        proof = Proof(func, theorem, tactic)
+        proof = Proof(func, theorem, tactic, tuple(using))
         if proof not in _registry:
             _registry.append(proof)
         return func
@@ -160,7 +177,7 @@ def check(func: Callable[..., object], *theorems: Callable[..., bool]) -> None:
 def run(proof: Proof, *, frozen: bool) -> Path:
     """Prove `proof`, reusing its record, or always running Lean when `frozen`
     (then the proof must also be recorded). Returns the record's path."""
-    program = translate(proof.func, proof.theorem, proof.tactic)
+    program = translate(proof.func, proof.theorem, proof.tactic, proof.lemmas)
     return _prove_or_reuse(program, proof.func, proof.theorem, check=frozen)
 
 
@@ -317,14 +334,22 @@ def unused_records(proved: list[tuple[Proof, Path]]) -> list[Path]:
 def _failure(
     program: Program, result: _lean.Result, func: types.FunctionType, theorem: types.FunctionType
 ) -> ProofError:
-    found = None
+    found, false = None, theorem
     if result.errors:
-        found = _counterexample(program, func, theorem)
+        # A lemma Lean rejected may be the false one: try those first.
+        failed = {id(program.declaration_of_line(m.line)) for m in result.errors}
+        candidates = [(t, p) for t, p, d in program.lemmas if id(d) in failed]
+        for t, params in [*candidates, (theorem, program.params)]:
+            found = _counterexample(params, func, t)
+            if found is not None:
+                false = t
+                break
     if found is not None:
         # Python itself shows the theorem is false; Lean's goal dump adds nothing.
         args, outcome = found
         call = ", ".join(f"{k}={v!r}" for k, v in args.items())
-        message = f"{program.origin}: false: {theorem.__name__}({call}) {outcome}"
+        where = _origin(false) if false is not theorem else program.origin
+        message = f"{where}: false: {false.__name__}({call}) {outcome}"
     elif result.errors:
         recursive = (program.declaration_of_line(m.line) for m in result.errors)
         looping = sorted({str(d.origin) for d in recursive if d and "\ndecreasing_by" in d.text})
@@ -412,12 +437,12 @@ def _fresh(probe: object, typ: str) -> object:
 
 
 def _counterexample(
-    program: Program, func: types.FunctionType, theorem: types.FunctionType
+    params: tuple[tuple[str, str], ...], func: types.FunctionType, theorem: types.FunctionType
 ) -> tuple[dict[str, int | bool], str] | None:
-    """Run the theorem in Python on sample inputs, looking for one where it
-    returns False or raises; the inputs and what happened."""
-    names = [p for p, _ in program.params]
-    probes = [_probes(t) for _, t in program.params]
+    """Run the theorem, whose parameters are `params`, in Python on sample inputs,
+    looking for one where it returns False or raises; the inputs and what happened."""
+    names = [p for p, _ in params]
+    probes = [_probes(t) for _, t in params]
     runnable = _bind(theorem, func)
     if math.prod(len(p) for p in probes) <= _BUDGET:
         inputs = itertools.product(*probes)
@@ -427,7 +452,7 @@ def _counterexample(
         pools = [wide if p is _INT_PROBES else p for p in probes]
         inputs = (tuple(rng.choice(pool) for pool in pools) for _ in range(_BUDGET))
     for args in inputs:
-        args = tuple(_fresh(a, t) for a, (_, t) in zip(args, program.params))
+        args = tuple(_fresh(a, t) for a, (_, t) in zip(args, params))
         try:
             holds = runnable(*args)
         except (ZeroDivisionError, IndexError, ValueError, TypeError, AssertionError) as e:

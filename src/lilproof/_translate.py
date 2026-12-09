@@ -21,7 +21,7 @@ import linecache
 import textwrap
 import types
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 
@@ -190,6 +190,10 @@ class Program:
     origin: Origin
     declarations: list[Declaration] = field(default_factory=list)
     params: tuple[tuple[str, str], ...] = ()  # the theorem's (name, INT or PROP)
+    # Each lemma proved first: its function, its params, and its declaration.
+    lemmas: list[tuple[types.FunctionType, tuple[tuple[str, str], ...], Declaration]] = field(
+        default_factory=list
+    )
 
     @property
     def source(self) -> str:
@@ -331,6 +335,110 @@ theorem «lilproof'rat_max_mem» (xs : List Rat) : xs ≠ [] → (xs.max?).getD 
   | none => simp_all
   | some a => exact List.max?_mem hm
 grind_pattern «lilproof'rat_max_mem» => (xs.max?).getD 0
+-- For induction over a list: `min`, `max`, `sum` and `len` of `x :: t` in terms of `t`'s.
+-- (`grind` treats a product as an atom, so `len(x :: t) * m` is expanded explicitly.)
+theorem «lilproof'max_cons» (x : Int) (t : List Int) :
+    (x :: t).max?.getD 0 = if t = [] then x else max x (t.max?.getD 0) := by
+  cases t <;> simp [List.max?_cons]
+grind_pattern «lilproof'max_cons» => (x :: t).max?.getD 0
+theorem «lilproof'min_cons» (x : Int) (t : List Int) :
+    (x :: t).min?.getD 0 = if t = [] then x else min x (t.min?.getD 0) := by
+  cases t <;> simp [List.min?_cons]
+grind_pattern «lilproof'min_cons» => (x :: t).min?.getD 0
+theorem «lilproof'rat_max_cons» (x : Rat) (t : List Rat) :
+    (x :: t).max?.getD 0 = if t = [] then x else max x (t.max?.getD 0) := by
+  cases t <;> simp [List.max?_cons]
+grind_pattern «lilproof'rat_max_cons» => (x :: t).max?.getD 0
+theorem «lilproof'rat_min_cons» (x : Rat) (t : List Rat) :
+    (x :: t).min?.getD 0 = if t = [] then x else min x (t.min?.getD 0) := by
+  cases t <;> simp [List.min?_cons]
+grind_pattern «lilproof'rat_min_cons» => (x :: t).min?.getD 0
+theorem «lilproof'sum_cons» (x : Int) (t : List Int) : (x :: t).sum = x + t.sum := List.sum_cons
+grind_pattern «lilproof'sum_cons» => (x :: t).sum
+theorem «lilproof'rat_sum_cons» (x : Rat) (t : List Rat) : (x :: t).sum = x + t.sum :=
+  List.sum_cons
+grind_pattern «lilproof'rat_sum_cons» => (x :: t).sum
+theorem «lilproof'len_cons» {{α : Type}} (x : α) (t : List α) :
+    (((x :: t).length : Nat) : Int) = (t.length : Int) + 1 := by simp
+grind_pattern «lilproof'len_cons» => (((x :: t).length : Nat) : Int)
+theorem «lilproof'len_cons_mul» {{α : Type}} (x : α) (t : List α) (m : Int) :
+    (((x :: t).length : Nat) : Int) * m = (t.length : Int) * m + m := by simp; grind
+grind_pattern «lilproof'len_cons_mul» => (((x :: t).length : Nat) : Int) * m
+theorem «lilproof'rat_len_cons_mul» {{α : Type}} (x : α) (t : List α) (m : Rat) :
+    ((((x :: t).length : Nat) : Int) : Rat) * m = (((t.length : Nat) : Int) : Rat) * m + m := by
+  simp; grind
+grind_pattern «lilproof'rat_len_cons_mul» => ((((x :: t).length : Nat) : Int) : Rat) * m
+-- Multiplying by a non-negative number keeps an order (`grind`'s arithmetic is linear).
+theorem «lilproof'mul_le_mul_left» (a b c : Int) : 0 ≤ a → b ≤ c → a * b ≤ a * c :=
+  fun h1 h2 => Int.mul_le_mul_of_nonneg_left h2 h1
+grind_pattern «lilproof'mul_le_mul_left» => a * b, a * c
+theorem «lilproof'mul_le_mul_right» (a b c : Int) : 0 ≤ a → b ≤ c → b * a ≤ c * a :=
+  fun h1 h2 => Int.mul_le_mul_of_nonneg_right h2 h1
+grind_pattern «lilproof'mul_le_mul_right» => b * a, c * a
+theorem «lilproof'rat_mul_le_mul_left» (a b c : Rat) : 0 ≤ a → b ≤ c → a * b ≤ a * c :=
+  fun h1 h2 => Rat.mul_le_mul_of_nonneg_left h2 h1
+grind_pattern «lilproof'rat_mul_le_mul_left» => a * b, a * c
+theorem «lilproof'rat_mul_le_mul_right» (a b c : Rat) : 0 ≤ a → b ≤ c → b * a ≤ c * a :=
+  fun h1 h2 => Rat.mul_le_mul_of_nonneg_right h2 h1
+grind_pattern «lilproof'rat_mul_le_mul_right» => b * a, c * a
+-- A non-empty list's sum is between `len * min` and `len * max` (so a mean is between
+-- `min` and `max`); `a / n` against `m` for `n > 0`.
+theorem «lilproof'sum_le» (xs : List Int) :
+    xs ≠ [] → xs.sum ≤ ((xs.length : Nat) : Int) * xs.max?.getD 0 := by
+  induction xs <;> grind
+grind_pattern «lilproof'sum_le» => xs.sum, xs.max?
+theorem «lilproof'sum_ge» (xs : List Int) :
+    xs ≠ [] → ((xs.length : Nat) : Int) * xs.min?.getD 0 ≤ xs.sum := by
+  induction xs <;> grind
+grind_pattern «lilproof'sum_ge» => xs.sum, xs.min?
+theorem «lilproof'rat_sum_le» (xs : List Rat) :
+    xs ≠ [] → xs.sum ≤ (((xs.length : Nat) : Int) : Rat) * xs.max?.getD 0 := by
+  induction xs with
+  | nil => intro h; contradiction
+  | cons x t ih =>
+    intro _
+    by_cases ht : t = []
+    · subst ht; simp; grind
+    · have h1 := ih ht
+      have hx : x ≤ (x :: t).max?.getD 0 := «lilproof'rat_le_max» _ _ (by simp)
+      have hm : t.max?.getD 0 ≤ (x :: t).max?.getD 0 := by
+        rw [«lilproof'rat_max_cons»]; simp only [ht, ite_false]; grind
+      have hn : (0 : Rat) ≤ (((t.length : Nat) : Int) : Rat) := by
+        exact_mod_cast Int.natCast_nonneg _
+      have h2 := Rat.mul_le_mul_of_nonneg_left hm hn
+      rw [List.sum_cons, «lilproof'rat_len_cons_mul»]
+      grind
+grind_pattern «lilproof'rat_sum_le» => xs.sum, xs.max?
+theorem «lilproof'rat_sum_ge» (xs : List Rat) :
+    xs ≠ [] → (((xs.length : Nat) : Int) : Rat) * xs.min?.getD 0 ≤ xs.sum := by
+  induction xs with
+  | nil => intro h; contradiction
+  | cons x t ih =>
+    intro _
+    by_cases ht : t = []
+    · subst ht; simp; grind
+    · have h1 := ih ht
+      have hx : (x :: t).min?.getD 0 ≤ x := «lilproof'rat_min_le» _ _ (by simp)
+      have hm : (x :: t).min?.getD 0 ≤ t.min?.getD 0 := by
+        rw [«lilproof'rat_min_cons»]; simp only [ht, ite_false]; grind
+      have hn : (0 : Rat) ≤ (((t.length : Nat) : Int) : Rat) := by
+        exact_mod_cast Int.natCast_nonneg _
+      have h2 := Rat.mul_le_mul_of_nonneg_left hm hn
+      rw [List.sum_cons, «lilproof'rat_len_cons_mul»]
+      grind
+grind_pattern «lilproof'rat_sum_ge» => xs.sum, xs.min?
+theorem «lilproof'rat_div_le» (a n m : Rat) : 0 < n → a ≤ n * m → a / n ≤ m := by
+  intro h1 h2
+  have e : a / n * n = a := Rat.div_mul_cancel (by grind)
+  apply Rat.le_of_mul_le_mul_right (c := n) _ h1
+  rw [e]; grind
+grind_pattern «lilproof'rat_div_le» => a / n, n * m
+theorem «lilproof'rat_le_div» (a n m : Rat) : 0 < n → n * m ≤ a → m ≤ a / n := by
+  intro h1 h2
+  have e : a / n * n = a := Rat.div_mul_cancel (by grind)
+  apply Rat.le_of_mul_le_mul_right (c := n) _ h1
+  rw [e]; grind
+grind_pattern «lilproof'rat_le_div» => a / n, n * m
 -- An `int | None` used as an int is `x.getD 0`, once `ok` has ruled out None.
 theorem «lilproof'some_getD» (x : Option Int) : x ≠ none → some (x.getD 0) = x := by
   cases x <;> simp
@@ -480,6 +588,36 @@ theorem «lilproof'mem_range» (a b i : Int) : i ∈ «lilproof'range» a b ↔ 
   · rintro ⟨n, hn, rfl⟩; omega
   · intro h; exact ⟨(i - a).toNat, by omega, by omega⟩
 grind_pattern «lilproof'mem_range» => i ∈ «lilproof'range» a b
+-- `range(a, b + 1)` is `range(a, b)` and then `b`; `range(a, b)` is empty when `b <= a`.
+-- With `«lilproof'int_induction»`, facts about `range(n)` follow by induction on `n`.
+theorem «lilproof'range_succ» (a b : Int) :
+    a ≤ b → «lilproof'range» a (b + 1) = «lilproof'range» a b ++ [b] := by
+  intro h
+  simp only [«lilproof'range»]
+  have : (b + 1 - a).toNat = (b - a).toNat + 1 := by omega
+  rw [this, List.range_succ, List.map_append]
+  simp; omega
+grind_pattern «lilproof'range_succ» => «lilproof'range» a (b + 1)
+theorem «lilproof'range_empty» (a b : Int) : b ≤ a → «lilproof'range» a b = [] := by
+  intro h; simp only [«lilproof'range»]; have : (b - a).toNat = 0 := by omega
+  simp [this]
+grind_pattern «lilproof'range_empty» => «lilproof'range» a b
+-- Induction on an int: from 0 up through the naturals, and down through the negatives.
+theorem «lilproof'int_induction» {{P : Int → Prop}} (z : Int) (zero : P 0)
+    (up : ∀ i : Int, 0 ≤ i → P i → P (i + 1))
+    (down : ∀ i : Int, i ≤ 0 → P i → P (i - 1)) : P z := by
+  cases z with
+  | ofNat n =>
+    induction n with
+    | zero => exact zero
+    | succ k ih => have := up k (by omega) ih; simpa using this
+  | negSucc n =>
+    induction n with
+    | zero => have h := down 0 (by omega) zero; exact h
+    | succ k ih =>
+      have h := down (Int.negSucc k) (by omega) ih
+      have e : Int.negSucc k - 1 = Int.negSucc (k + 1) := by omega
+      rw [e] at h; exact h
 -- Termination of recursive functions: Lean measures each argument by `sizeOf`.
 -- For an `Int` that is about its absolute value; a sublist is no larger than
 -- its list, and smaller when it is shorter.
@@ -826,6 +964,12 @@ def _guard(ok: str | None, term: str) -> str:
     `Bool` rather than `Prop`, so `decide` never needs an instance for a whole
     body of `let`s and local functions, only for each small condition."""
     return term if ok is None else f"(decide {ok} && {term})"
+
+
+def _mapped(var: str, code: str, source: str) -> str:
+    """`[code for var in source]`: `source` itself when `code` is just `var` (an
+    identity map hides from `grind` that the list's members are `source`'s)."""
+    return source if code == var else f"(List.map (fun {var} => {code}) {source})"
 
 
 def _tuple(parts: list[str]) -> str:
@@ -1732,7 +1876,7 @@ class _Translator:
             code, elem = self.expr(fn, node.elt, inner)
             if _list(elem) is None:
                 raise self.fail(fn, node.elt, f"a generator of {_python(elem)}s is not supported")
-            return f"(List.map (fun {var} => {code}) {source})", elem
+            return _mapped(var, code, source), elem
         code, typ = self.expr(fn, node, env)
         if typ == RANGE:
             return code, INT
@@ -1935,7 +2079,7 @@ class _Translator:
                 typ = _list(elem)
                 if typ is None:
                     raise self.fail(fn, elt, f"a list of {_python(elem)}s is not supported")
-                return f"(List.map (fun {var} => {code}) {source})", typ
+                return _mapped(var, code, source), typ
             case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi, step=None)):
                 self.helpers.add("«lilproof'clamp»")
                 xs, typ = self.expr(fn, v, env)
@@ -2279,9 +2423,41 @@ def _binders(params: tuple[tuple[str, str], ...]) -> str:
     return " ".join(f"({lean_name(p)} : {_lean_type(t)})" for p, t in params)
 
 
-def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str | None) -> Program:
-    """Build the Lean program stating that `theorem` holds for all arguments."""
+def translate(
+    func: types.FunctionType,
+    theorem: types.FunctionType,
+    tactic: str | None,
+    lemmas: Sequence[types.FunctionType] = (),
+) -> Program:
+    """Build the Lean program stating that `theorem` holds for all arguments.
+
+    Each of `lemmas` (theorems too) is proved first, in order, with the default
+    proof, and every later proof may use it: a general fact a specific theorem
+    follows from, or one with a stronger induction hypothesis."""
     tr = _Translator(func)
+    # The theorem first, so `called_target` says whether it (not a lemma) reaches
+    # `func`; lemmas are named apart from any `def` of the same function.
+    names = [lean_name(f"{tr.function(lemma).name}'lemma") for lemma in lemmas]
+    thm = tr.function(theorem)
+    main = _theorem(tr, theorem, tactic, names, lean_name(thm.name))
+    if not tr.called_target:
+        raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
+    proved = [
+        _theorem(tr, lemma, None, names[:i], name)
+        for i, (lemma, name) in enumerate(zip(lemmas, names))
+    ]
+    program = Program(thm.name, thm.origin, list(tr.defs.values()), thm.params)
+    program.lemmas = [(lemma, tr.function(lemma).params, d) for lemma, d in zip(lemmas, proved)]
+    program.declarations += [*proved, main]
+    return program
+
+
+def _theorem(
+    tr: _Translator, theorem: types.FunctionType, tactic: str | None, lemmas: list[str], name: str
+) -> Declaration:
+    """`theorem` as a Lean theorem `name`: it holds (and evaluating it raises
+    nothing) for all arguments, proved by `tactic` or the default proof, which may
+    use the `lemmas` (proved before it)."""
     thm = tr.function(theorem)
     statement = tr.translate(thm, _param_env(thm.params))
     if tr.partial(thm):
@@ -2289,22 +2465,24 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
         with tr.mode(ok=True):
             ok = tr.translate(thm, _param_env(thm.params))
         statement = f"(({ok}) = true ∧ {statement})"
-    if not tr.called_target:
-        raise Unsupported(f"{thm.origin}: the theorem never calls {func.__name__}")
 
-    defs = [*tr.def_names, *sorted(tr.helpers)]
+    defs = [*tr.def_names, *sorted(tr.helpers), *lemmas]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
-        # Facts about whole lists often need induction on a list, and facts
-        # about a recursive function induction following its recursion.
+        # Facts about whole lists often need induction on a list, facts about a
+        # recursive function induction following its recursion, and facts about
+        # `range(n)` induction on the int `n`.
         lists = [lean_name(p) for p, t in thm.params if isinstance(t, _ListOf)]
+        ints = [lean_name(p) for p, t in thm.params if t == INT]
         # Recursion first: induction following it fits a recursive function best, and
         # every failed attempt spends the proof's shared time budget.
         tries = [tactic, *(f"(fun_induction {f} <;> {tactic})" for f in tr.recursive)]
         tries += [f"(induction {xs} <;> {tactic})" for xs in lists]
+        if "«lilproof'range»" in tr.helpers:
+            tries += [f"(induction {n} using «lilproof'int_induction» <;> {tactic})" for n in ints]
         if len(tries) > 1:
             tactic = "first | " + " | ".join(tries)
-    head = f"theorem {lean_name(thm.name)} :"
+    head = f"theorem {name} :"
     if thm.params:
         head += f" ∀ {_binders(thm.params)}, {statement} := by\n"
         head += f"  intro {' '.join(lean_name(p) for p, _ in thm.params)}\n"
@@ -2313,7 +2491,4 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     # Cleaned like a docstring, so a triple-quoted tactic can start on the
     # line of its opening quotes and be indented with the code around it.
     proof = textwrap.indent(inspect.cleandoc(tactic), "  ")
-
-    program = Program(thm.name, thm.origin, list(tr.defs.values()), thm.params)
-    program.declarations.append(Declaration(thm.origin, f"{head}{proof}\n"))
-    return program
+    return Declaration(thm.origin, f"{head}{proof}\n")
