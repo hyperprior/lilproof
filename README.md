@@ -124,17 +124,22 @@ of those, built from:
 | `range(n)`, `range(a, b)`, iterated or tested with `in` | the list of its values |
 | `for x in xs:` updating locals (no `break`, `continue`, `return`, or `else`) | `List.foldl` over a tuple of the locals it changes |
 | `assert` ending a loop body: a loop invariant | the fold's state is `{s // invariant}`, proved before the loop and after each iteration |
+| a function calling itself, with arguments nearer 0 (`n - 1`, `n // 2`) or a shorter list or str (`xs[1:]`) on each path to the call | a recursive `def`, with Lean's proof that it terminates; theorems about it are tried by induction following its recursion |
 
 Python's `int` and Lean's `Int` are both unbounded, so each row means the same on both sides.
 Everything else raises `Unsupported`, with the file and line, instead of being translated
-loosely: floats and `/` of ints, `while` loops, recursion, module-level variables not declared
+loosely: floats and `/` of ints, `while` loops, recursion through other functions, module-level variables not declared
 `Final`, keyword arguments (except when building a record), truthiness of ints, and decorators
 between `@prove` and `def`. Where an int and a `Fraction` could be swapped for each other
 (`max(1, Fraction(1, 2))` returns the int; `sum` of no `Fraction`s is the int 0), lilproof
 rejects the code: an int there would divide as a float. Case mapping and whitespace
-stripping (`upper`, `lower`, `strip`) differ between Python's Unicode tables and Lean's, so
+stripping (`upper`, `lower`, `strip()` with no argument) differ between Python's Unicode tables and Lean's, so
 they are not translated; a str is assumed to hold no lone surrogates (any str decoded from
 text), which have no Lean `Char`.
+
+A recursive function's proof treats Python's recursion limit as unbounded: a call nesting
+deeper than `sys.getrecursionlimit()` (1000 by default) raises `RecursionError`, which the
+proof does not cover. When Lean cannot prove termination, the error names the function.
 
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.

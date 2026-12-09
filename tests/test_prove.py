@@ -467,6 +467,76 @@ def test_strs():
         prove(split_then_join)(fields)
 
 
+def triangle(n: int) -> int:
+    if n <= 0:
+        return 0
+    return n + triangle(n - 1)
+
+
+def triangle_formula(n: int) -> bool:
+    return n < 0 or 2 * triangle(n) == n * (n + 1)
+
+
+def factorial(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * factorial(n - 1)
+
+
+def factorial_positive(n: int) -> bool:
+    return factorial(n) >= 1
+
+
+def total(xs: list[int]) -> int:
+    if len(xs) == 0:
+        return 0
+    return xs[0] + total(xs[1:])
+
+
+def total_of_two(a: int, b: int) -> bool:
+    return total([a, b]) == a + b
+
+
+def per_step(n: int, d: int) -> int:
+    if n <= 0:
+        return 0
+    return n // d + per_step(n - 1, d)
+
+
+def per_step_needs_a_divisor(n: int, d: int) -> bool:
+    return per_step(n, d) >= 0 or d < 0
+
+
+def forever(n: int) -> int:
+    return forever(n)
+
+
+def forever_is_zero(n: int) -> bool:
+    return forever(n) == 0
+
+
+def gcd(a: int, b: int) -> int:
+    if b == 0:
+        return a
+    return gcd(b, a % b)  # terminates, but `b` shrinks only in absolute value, past -1
+
+
+def gcd_of_zero(a: int) -> bool:
+    return gcd(a, 0) == a
+
+
+def test_recursion():
+    prove(triangle_formula)(triangle)
+    prove(factorial_positive)(factorial)
+    prove(total_of_two)(total)
+    with pytest.raises(ProofError, match=r"per_step_needs_a_divisor\(n=1, d=0\) raises Zero"):
+        prove(per_step_needs_a_divisor)(per_step)
+    with pytest.raises(ProofError, match=r"forever: Lean could not prove that it terminates"):
+        prove(forever_is_zero)(forever)
+    with pytest.raises(ProofError, match=r"gcd: Lean could not prove that it terminates"):
+        prove(gcd_of_zero)(gcd)
+
+
 def test_loop_invariants():
     prove(loops.positives_minus_count_is_non_negative)(loops.positives_minus_count)
     with pytest.raises(ProofError, match="raises AssertionError"):

@@ -39,6 +39,8 @@ class Generator:
         self.bool_helpers: list[str] = []
         self.list_helpers: list[str] = []
         self.row_names: list[str] = []  # rows bound by an enclosing comprehension or loop
+        self.recursing: str | None = None  # the function being generated, when it may recurse
+        self.recursive_calls = 0
 
     def int_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
@@ -56,6 +58,8 @@ class Generator:
         kinds.append("str")
         if self.int_helpers:
             kinds.append("call")
+        if self.recursing and self.recursive_calls < 2:  # each call may make two more
+            kinds += ["recurse", "recurse"]
         match r.choice(kinds):
             case "arith":
                 return f"({sub()} {r.choice('+-*')} {sub()})"
@@ -76,6 +80,9 @@ class Generator:
                 return f"({sub()} if {self.bool_expr(names, depth - 1)} else {sub()})"
             case "call":
                 return f"{r.choice(self.int_helpers)}({self.call_args(names, depth - 1)})"
+            case "recurse":  # after the guard on an empty `items`, so `items[1:]` is shorter
+                self.recursive_calls += 1
+                return f"{self.recursing}({self.call_args(names, depth - 1, f'{ITEMS}[1:]')})"
             case "len":
                 return f"len({self.list_expr(names, depth - 1)})"
             case "sum":
@@ -258,14 +265,14 @@ class Generator:
                 return f"({self.row_expr(names, depth - 1)} {op} {self.row_expr(names, depth - 1)})"
         raise AssertionError
 
-    def call_args(self, names: list[str], depth: int) -> str:
+    def call_args(self, names: list[str], depth: int, items: str | None = None) -> str:
         ints = [self.int_expr(names, depth) for _ in PARAMS]
         optional = self.optional(names, depth)
         return ", ".join(
             [
                 *ints,
                 self.bool_expr(names, depth),
-                self.list_expr(names, depth),
+                items or self.list_expr(names, depth),
                 optional,
                 self.row_expr(names, depth),
                 self.rows_expr(names, depth),
@@ -461,7 +468,13 @@ class Generator:
         return fall_through
 
     def function(self, name: str, returns: str) -> str:
-        body = self.block(returns, list(PARAMS))
+        body = []
+        if returns == "int" and self.rng.random() < 0.3:
+            # Recursion on a shrinking list: Lean must prove it terminates.
+            body = [f"if len({ITEMS}) == 0:", f"    return {self.int_expr(list(PARAMS), 2)}"]
+            self.recursing, self.recursive_calls = name, 0
+        body += self.block(returns, list(PARAMS))
+        self.recursing = None
         params = ", ".join(
             [
                 *(f"{p}: int" for p in PARAMS),
@@ -498,6 +511,13 @@ def _module(tmp_path, rng: random.Random):
     path = tmp_path / "fuzzed.py"
     path.write_text(source)
     return _load(path), [f"f{i}" for i in range(FUNCTIONS)], path
+
+
+def _evaluate(recursive: list[str]) -> str:
+    """A tactic deciding a closed statement. The kernel cannot unfold a def by
+    well-founded recursion, so with those Lean's compiled code evaluates it (this
+    checks what the translation computes, not a proof)."""
+    return "native_decide" if recursive else "decide +kernel"
 
 
 def _load(path):
@@ -575,7 +595,7 @@ def test_lean_computes_what_python_computes(tmp_path):
                 result = f(*args)
             except (ZeroDivisionError, IndexError, ValueError, TypeError):
                 ok_call = " ".join([f"«{name}'ok»", *_lean_args(args)])
-                raising.append((name, f"example : ({ok_call}) = false := by decide +kernel"))
+                raising.append((name, ok_call))
                 continue
             call = f"{name}({', '.join(map(repr, args))})"
             if isinstance(result, bool):
@@ -595,8 +615,15 @@ def test_lean_computes_what_python_computes(tmp_path):
     seen: set[str] = set()
     lines = [*_HEADER.splitlines(), ""]
     owners: list[tuple[int, str]] = []  # (first Lean line, Python function)
+    recursive: dict[str, list[str]] = {}  # each program's recursive defs
     for name in theorems:
-        program = translate(getattr(module, name), getattr(module, f"t_{name}"), "decide +kernel")
+        fn, thm = getattr(module, name), getattr(module, f"t_{name}")
+        program = translate(fn, thm, "decide +kernel")
+        recursive[name] = [
+            d.text.split()[1] for d in program.declarations if "\ndecreasing_by" in d.text
+        ]
+        if recursive[name]:
+            program = translate(fn, thm, _evaluate(recursive[name]))
         for decl in program.declarations:
             # #14: each local is bound once and assign-only `if`s are merged,
             # so a declaration stays within a constant factor of its source.
@@ -607,10 +634,10 @@ def test_lean_computes_what_python_computes(tmp_path):
             seen.add(decl.text)
             owners.append((len(lines) + 1, decl.origin.name))
             lines += decl.text.splitlines() + [""]
-    for name, check in raising:
+    for name, ok_call in raising:
         if name in theorems:  # so `«f'ok»` has been defined
             owners.append((len(lines) + 1, f"{name} (raises)"))
-            lines += [check, ""]
+            lines += [f"example : ({ok_call}) = false := by {_evaluate(recursive[name])}", ""]
     lines.append(f"end {NAMESPACE}")
     result = _lean.run("\n".join(lines) + "\n")
 

@@ -297,7 +297,13 @@ def _failure(
         call = ", ".join(f"{k}={v!r}" for k, v in args.items())
         message = f"{program.origin}: false: {theorem.__name__}({call}) {outcome}"
     elif result.errors:
+        recursive = (program.declaration_of_line(m.line) for m in result.errors)
+        looping = sorted({str(d.origin) for d in recursive if d and "\ndecreasing_by" in d.text})
         lines = [
+            f"{origin}: Lean could not prove that it terminates: each call it makes to itself "
+            "must pass a smaller argument (nearer 0, or a shorter list) on the path to that call"
+            for origin in looping
+        ] or [
             (
                 f"{program.origin}: Lean could not prove {theorem.__name__}, and no "
                 "counterexample was found; pass tactic= to guide the proof"
