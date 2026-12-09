@@ -71,8 +71,8 @@ Start from the closest one to your domain.
 ## The subset that translates
 
 Types: `int`, `bool`, `Fraction`, `str`, `int | None`, `list[T]`, fixed-size
-`tuple[A, B, ...]`, frozen `@dataclass` / `NamedTuple` records that only declare fields, and
-pydantic models (below).
+`tuple[A, B, ...]`, `tuple[int, ...]` (a shape), frozen `@dataclass` / `NamedTuple` records
+that only declare fields, pydantic models and NumPy float arrays (below).
 
 Constructs:
 - arithmetic `+ - *`, `**` by a non-negative literal, `//` and `%` (floor, like Python),
@@ -121,13 +121,44 @@ mode means a `Fraction` field takes no int: build it with `Fraction(...)`.
 Trusted, not checked: instances made without validation (`model_construct()`,
 `model_copy(update=...)`) must satisfy the constraints too.
 
+### NumPy arrays: shapes
+
+A parameter or return annotated `NDArray[np.float64]` (or `np.float32`; `from numpy.typing
+import NDArray`) is translated as its shape: theorems are about shapes, and where NumPy
+raises on them (`ValueError` for mismatched shapes), never about values.
+
+```python
+def logits(images: NDArray[np.float64], weights: NDArray[np.float64]) -> NDArray[np.float64]:
+    return np.maximum(images.reshape(len(images), -1) @ weights, 0)
+
+
+@theorem
+def one_row_per_image(b: int, c: int, h: int, w: int, k: int) -> bool:
+    if b <= 0 or c < 0 or h < 0 or w < 0 or k < 0:
+        return True  # reshape(0, -1) raises
+    return logits(np.zeros((b, c, h, w)), np.zeros((c * h * w, k))).shape == (b, k)
+```
+
+Supported: `np.zeros(shape)` / `np.ones(shape)` (a tuple of ints, an int, or a shape),
+`a @ b` / `np.matmul` (1-D operands and batch broadcasting as NumPy does them), `a + b`,
+`-`, `*`, `/` and `np.maximum` / `np.minimum` with broadcasting (or with an int literal of
+at most 2**24), `x.reshape(...)` (one `-1`), `x.T`, `x.shape`, `x.ndim`, `x.size`,
+`len(x)`. Shapes compare equal to tuples of ints (`x.shape == (b, 10)`), never to lists.
+Not supported: reading or comparing elements, `np.sum` and other functions, keyword
+arguments (`dtype=`), integer dtypes (they overflow silently, or raise for a large int).
+Default proofs handle shapes of up to 4 dimensions; an array parameter of unknown rank is
+split by rank, so guard it (`x.ndim == 2`).
+
+Trusted, not checked: NumPy's default floating-point error handling. Under
+`np.seterr(all="raise")` an overflow in `@` or `+` raises `FloatingPointError`.
+
 ## Code that can raise
 
 `x // y` and `x % y` with `y == 0`, out-of-range indexing, `min`/`max` of an empty list,
 `xs.index(x)` for an absent `x`, `s.split("")`, arithmetic on `None`, building a pydantic model
-whose constraints fail (`ValidationError`), and a `@requires`
-predicate that fails all raise in Python. A theorem whose evaluation can raise also claims it
-never does, so a theorem that raises on some input is false:
+whose constraints fail (`ValidationError`), NumPy operations on mismatched shapes
+(`ValueError`), and a `@requires` predicate that fails all raise in Python. A theorem whose
+evaluation can raise also claims it never does, so a theorem that raises on some input is false:
 
 ```text
 ProofError: ratio.py:9: bounded: false: bounded(a=0, b=0) raises ZeroDivisionError

@@ -4,9 +4,11 @@ from fractions import Fraction
 from typing import Final, Literal, NamedTuple
 
 import loops
+import numpy as np
 import pytest
 from conftest import needs_lean
 from loops import positives_minus_count
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 import lilproof._lean
@@ -336,6 +338,18 @@ def facts() -> bool:
         and regrade(Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[1, 2])).score == 7
         and regrade(Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[1, 2])).notes == [1]
         and Grade(score=3, letter="A", weight=Fraction(1, 2), notes=[]).letter == "A"
+        and (np.zeros((2, 3)) @ np.zeros((3, 4))).shape == (2, 4)
+        and (np.zeros(3) @ np.zeros((2, 3, 5))).shape == (2, 5)
+        and (np.zeros(3) @ np.zeros(3)).shape == ()
+        and np.zeros((2, 1, 3)).reshape(2, -1).shape == (2, 3)
+        and np.zeros((0, 4)).reshape(-1, 2).shape == (0, 2)
+        and (np.zeros((2, 1)) + np.zeros(3)).shape == (2, 3)
+        and np.maximum(np.zeros((2, 3)), 0).shape == (2, 3)
+        and np.ones((2, 3)).T.shape == (3, 2)
+        and len(np.zeros((4, 2))) == 4
+        and np.zeros((2, 3)).size == 6
+        and np.zeros((2, 3, 4)).ndim == 3
+        and np.zeros((2, 3)).shape[-1] == 3
         and (1, None) != (1, 2)
         and (1, 2) == (1, 2)
         and (1, 2) != (1, 2, 3)
@@ -735,6 +749,53 @@ def test_model_constraints_hold_for_inputs_and_are_checked_on_outputs():
         check(prove(doubled_readings_stay_below_200)(doubled), doubled_readings_stay_below_200)
     with pytest.raises(ProofError, match=r"shifting_never_fails\(v=0\) raises ValidationError"):
         check(prove(shifting_never_fails)(shifted), shifting_never_fails)
+
+
+def classify(b: int, h: int, w: int) -> NDArray[np.float64]:
+    images = np.zeros((b, 3, h, w))
+    weights = np.zeros((3 * h * w, 10))
+    return np.maximum(images.reshape(b, -1) @ weights, 0)
+
+
+@theorem
+def classify_maps_images_to_logits(b: int, h: int, w: int) -> bool:
+    if b <= 0 or h < 0 or w < 0:
+        return True
+    return classify(b, h, w).shape == (b, 10)
+
+
+@theorem
+def classify_any_batch(b: int, h: int, w: int) -> bool:
+    if b < 0 or h < 0 or w < 0:
+        return True
+    return classify(b, h, w).shape == (b, 10)  # `reshape(0, -1)` raises
+
+
+def add_bias(x: NDArray[np.float64], bias: NDArray[np.float64]) -> NDArray[np.float64]:
+    return x + bias
+
+
+@theorem
+def a_row_bias_keeps_the_shape(x: NDArray[np.float64], bias: NDArray[np.float64]) -> bool:
+    if x.ndim != 2 or bias.shape != (x.shape[1],):
+        return True
+    return add_bias(x, bias).shape == x.shape
+
+
+@theorem
+def any_bias_keeps_the_shape(x: NDArray[np.float64], bias: NDArray[np.float64]) -> bool:
+    return add_bias(x, bias).shape == x.shape  # broadcasting can grow it, or raise
+
+
+def test_array_shapes():
+    check(prove(classify_maps_images_to_logits)(classify), classify_maps_images_to_logits)
+    check(prove(a_row_bias_keeps_the_shape)(add_bias), a_row_bias_keeps_the_shape)
+    with pytest.raises(ProofError, match=r"classify_any_batch\(b=0, .*\) raises ValueError"):
+        check(prove(classify_any_batch)(classify), classify_any_batch)
+    with pytest.raises(
+        ProofError, match="any_bias_keeps_the_shape.* (returns False|raises ValueError)"
+    ):
+        check(prove(any_bias_keeps_the_shape)(add_bias), any_bias_keeps_the_shape)
 
 
 def test_recursion():

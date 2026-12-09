@@ -6,7 +6,9 @@ from fractions import Fraction
 from typing import Final, Literal, NamedTuple
 
 import loops
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lilproof import Unsupported, prove, requires, theorem, to_lean
@@ -225,6 +227,46 @@ def positional_model(x: int) -> int:
     return Share(Fraction(x)).q.numerator
 
 
+def int_array(x: int) -> int:
+    return int_array_shape(np.zeros((x, 2)))
+
+
+def int_array_shape(a: NDArray[np.int64]) -> int:
+    return a.ndim
+
+
+def array_element(x: int) -> int:
+    return np.zeros((x, 2))[0]
+
+
+def array_huge_scalar(x: int) -> int:
+    return (np.zeros((x, 2)) + 10**30).ndim
+
+
+def array_float_scalar(x: int) -> int:
+    return (np.zeros((x, 2)) + x).ndim
+
+
+def array_dtype(x: int) -> int:
+    return np.zeros((x, 2)).dtype
+
+
+def array_sum(x: int) -> int:
+    return np.sum(np.zeros((x, 2))).ndim
+
+
+def array_keyword(x: int) -> int:
+    return np.zeros((x, 2), dtype=np.float32).ndim
+
+
+def shape_is_no_list(x: int) -> bool:
+    return np.zeros((x, 2)).shape == [x, 2]
+
+
+def shape_from_list(x: int) -> int:
+    return np.zeros([x, 2]).ndim
+
+
 def mutable_record(x: int) -> int:
     return Mutable(x).a
 
@@ -270,7 +312,7 @@ def unpack_wrong_arity(x: int) -> int:
     return a + b
 
 
-def variable_length_tuple(xs: tuple[int, ...]) -> int:
+def variable_length_tuple(xs: tuple[str, ...]) -> int:
     return 0
 
 
@@ -343,6 +385,15 @@ TARGET = None
         (keyword_call, "keyword arguments"),
         (mutable_record, "frozen dataclass"),
         (lax_model, r"ConfigDict\(frozen=True, strict=True\)"),
+        (int_array, "must be annotated"),
+        (array_element, "only a list, a str or a range can be indexed"),
+        (array_huge_scalar, "a small int literal"),
+        (array_float_scalar, "a small int literal"),
+        (array_dtype, "`shape`, `ndim`, `size` and `T`"),
+        (array_sum, "`np.zeros`, `np.ones`, `np.matmul`"),
+        (array_keyword, "takes no keyword arguments"),
+        (shape_is_no_list, "compare ints"),
+        (shape_from_list, "a shape is a tuple of ints"),
         (validated_model, "no validators"),
         (aliased_model, "a default or an alias"),
         (defaulted_model, "a default or an alias"),

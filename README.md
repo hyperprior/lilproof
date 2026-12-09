@@ -140,6 +140,7 @@ of those, built from:
 | `int \| None` (or `Optional[int]`), `x is None`, `x is not None`, `x == None` | `Option Int` |
 | `@dataclass(frozen=True)` and `NamedTuple` classes that only declare fields; `Row(a, b=…)`, `row.a`, `==` | a `structure`, its constructor and fields, derived equality |
 | pydantic models with `ConfigDict(frozen=True, strict=True)`: fields constrained by `Field(ge=…, le=…, min_length=…, max_length=…)` or `Literal[…]`; `Model(a=…)` | a `structure`; the constraints are hypotheses for a model passed in, and building one must satisfy them (else `ValidationError`) |
+| NumPy `NDArray[np.float64]` (or `float32`) parameters and results; `np.zeros(shape)`, `@`, `+ - * /` and `np.maximum` with broadcasting, `x.reshape(...)`, `x.T`, `x.shape == (b, 10)`, `x.ndim`, `x.size`, `len(x)`; `tuple[int, ...]` shapes | each array is its shape, a `List Int`; NumPy's shape rules, `none` where NumPy raises (checked against NumPy) |
 | module-level `NAME: Final = 3` (int or bool literal) | its value |
 | calls to other such functions | `def`s taking and returning any of these types |
 | `list[int]`, `list[int \| None]`, lists of records or tuples; `[a, b]`, `xs + ys`, `x in xs`, `xs == ys`, `len(xs)`, `sum(xs)` (of ints) | `List` operations |
