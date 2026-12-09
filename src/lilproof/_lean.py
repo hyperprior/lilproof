@@ -72,15 +72,25 @@ def find_lean() -> str:
     )
 
 
-def run(source: str, cwd: Path | None = None) -> Result:
-    """Check `source` with Lean, started in `cwd` so elan honours a `lean-toolchain` there."""
+def run(source: str, cwd: Path | None = None, modules: dict[str, str] | None = None) -> Result:
+    """Check `source` with Lean, started in `cwd` so elan honours a `lean-toolchain` there.
+
+    `modules` (name to source) are what `source` imports: each is compiled once
+    per Lean release into a cache directory, which Lean then searches."""
     lean = find_lean()
+    version = _version(lean, cwd)
+    env = None
+    if modules:
+        cache = _compiled(lean, cwd, version, modules)
+        search = [str(cache), os.environ.get("LEAN_PATH", "")]
+        env = {**os.environ, "LEAN_PATH": os.pathsep.join(p for p in search if p)}
     with tempfile.TemporaryDirectory(prefix="lilproof-") as d:
         path = Path(d, "Proof.lean")
         path.write_text(source, encoding="utf-8")
         r = subprocess.run(
             [lean, str(path)],
             cwd=cwd,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -92,7 +102,34 @@ def run(source: str, cwd: Path | None = None) -> Result:
     if report is not None:
         axioms = frozenset(a.strip() for a in (report[1] or "").split(",") if a.strip())
     output = _AXIOM_REPORT.sub("", output)
-    return Result(r.returncode, output, _messages(output), axioms, _version(lean, cwd))
+    return Result(r.returncode, output, _messages(output), axioms, version)
+
+
+def _compiled(lean: str, cwd: Path | None, version: str, modules: dict[str, str]) -> Path:
+    """The directory of `modules`' `.olean`s for this Lean release, compiling the
+    missing ones. Each is renamed into place whole, so concurrent runs are safe."""
+    root = os.environ.get("LILPROOF_CACHE") or os.environ.get("XDG_CACHE_HOME")
+    cache = Path(root or Path.home() / ".cache", "lilproof", version)
+    cache.mkdir(parents=True, exist_ok=True)
+    for name, text in modules.items():
+        olean = cache / f"{name}.olean"
+        if olean.exists():
+            continue
+        with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as d:
+            src, out = Path(d, f"{name}.lean"), Path(d, f"{name}.olean")
+            src.write_text(text, encoding="utf-8")
+            r = subprocess.run(
+                [lean, f"--root={d}", "-o", str(out), str(src)],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            if r.returncode != 0 or not out.exists():
+                raise RuntimeError(f"Lean could not compile {name}:\n{r.stdout}{r.stderr}")
+            os.replace(out, olean)
+    return cache
 
 
 @functools.cache

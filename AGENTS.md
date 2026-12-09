@@ -63,6 +63,10 @@ Lean comes from `$LILPROOF_LEAN`, `lean` on PATH, or `~/.elan/bin/lean`.
   and delete the stale ones (`refresh-examples` does). A record is a
   `-- lilproof: checked with Lean <version>` line, then exactly the generated source; only
   that header is ignored when comparing, and headerless records are still accepted.
+- Programs `import` the lemma/helper header (`_translate.HEADER_SOURCE`) as a module named
+  by its hash (`HEADER_MODULE`); `_lean.run` compiles it once per Lean release into
+  `~/.cache/lilproof/<version>/`. Header options apply per file, so `_OPTIONS` is in both.
+  `to_lean` and `ProofError.lean_source` give the standalone file (header inlined).
 - Python 3.10+ (uses `match`); no runtime dependencies.
 
 ## Releasing

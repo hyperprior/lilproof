@@ -21,6 +21,8 @@ from typing import TypeVar
 from . import _lean
 from ._translate import (
     FRAC,
+    HEADER_MODULE,
+    HEADER_SOURCE,
     INT,
     LIST,
     OPT,
@@ -48,7 +50,7 @@ class ProofError(Exception):
         counterexample: dict[str, int] | None = None,
     ):
         super().__init__(message)
-        self.lean_source = program.source
+        self.lean_source = program.standalone
         self.lean_output = lean_output
         self.counterexample = counterexample
 
@@ -56,8 +58,9 @@ class ProofError(Exception):
 def to_lean(
     func: Callable[..., int | bool], theorem: Callable[..., bool], *, tactic: str | None = None
 ) -> str:
-    """The Lean source `@prove(theorem, tactic=tactic)` checks for `func`."""
-    return translate(func, theorem, tactic).source
+    """The Lean source `@prove(theorem, tactic=tactic)` checks for `func`, as one
+    file (the header it imports inlined)."""
+    return translate(func, theorem, tactic).standalone
 
 
 def prove(theorem: Callable[..., bool], *, tactic: str | None = None) -> Callable[[F], F]:
@@ -137,7 +140,9 @@ def _prove_or_reuse(
 
     module_dir = _module(func).parent
     try:
-        result = _lean.run(source, module_dir if module_dir.is_dir() else None)
+        result = _lean.run(
+            source, module_dir if module_dir.is_dir() else None, {HEADER_MODULE: HEADER_SOURCE}
+        )
     except _lean.LeanNotFound as e:
         raise _lean.LeanNotFound(f"{program.origin}: no recorded proof, and {e}") from None
     if not result.ok:

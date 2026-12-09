@@ -14,6 +14,7 @@ import contextlib
 import dataclasses
 import fractions
 import functools
+import hashlib
 import inspect
 import itertools
 import linecache
@@ -192,7 +193,16 @@ class Program:
 
     @property
     def source(self) -> str:
-        parts = [_HEADER]
+        """The program, importing the header (`HEADER_MODULE`, compiled once)."""
+        return self._with(_PREAMBLE)
+
+    @property
+    def standalone(self) -> str:
+        """The program with the header inlined: one file Lean checks as it is."""
+        return self._with(_HEADER)
+
+    def _with(self, header: str) -> str:
+        parts = [header]
         parts += [d.text for d in self.declarations]
         parts.append(f"end {NAMESPACE}\n")
         parts.append(f"#print axioms {NAMESPACE}.{lean_name(self.theorem)}\n")
@@ -200,7 +210,7 @@ class Program:
 
     def origin_of_line(self, line: int) -> Origin:
         """The Python origin of a 1-based line of `source`."""
-        start = _HEADER.count("\n") + 2  # the first line after the header's blank line
+        start = _PREAMBLE.count("\n") + 2  # the first line after the preamble's blank line
         for d in self.declarations:
             size = d.text.count("\n") + 1  # the declaration and the blank line after it
             if line < start + size:
@@ -212,15 +222,19 @@ class Program:
 # Locals the Python assigns but never reads would each draw a warning;
 # `decide` on a long statement needs a `Decidable` instance as large as it,
 # and elaborating a long `and` chain recurses as deep as it is long.
+# Options apply per file, so programs set them too.
+_OPTIONS = """\
+set_option linter.unusedVariables false
+set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
+"""
+
 # The lemmas give `grind` facts it cannot derive itself (its arithmetic is
 # linear): the signs of products and squares, and how `/` and `%` relate for
 # any divisor. `grind_pattern` makes it apply them to every matching term.
 # Their names contain `'`, so no Python name can clash.
 _HEADER = f"""\
-set_option linter.unusedVariables false
-set_option synthInstance.maxSize 4096
-set_option maxRecDepth 8192
-namespace {NAMESPACE}
+{_OPTIONS}namespace {NAMESPACE}
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
   rcases Int.le_total 0 a with h | h
@@ -397,6 +411,13 @@ theorem «lilproof'get_idxOf» {{α : Type}} [BEq α] [LawfulBEq α] [Inhabited 
   exact List.getElem_idxOf hlt
 grind_pattern «lilproof'get_idxOf» => «lilproof'get» xs (Int.ofNat (List.idxOf x xs))
 """
+
+# The header as a Lean module, compiled once per Lean release (see
+# `_lean.run`); its name carries a hash of its text, so a changed header is a
+# different module, and every program importing it is a new program.
+HEADER_SOURCE = f"{_HEADER}end {NAMESPACE}\n"
+HEADER_MODULE = f"LilProofHeader{hashlib.sha256(HEADER_SOURCE.encode()).hexdigest()[:16]}"
+_PREAMBLE = f"import {HEADER_MODULE}\n{_OPTIONS}namespace {NAMESPACE}\n"
 
 
 def _origin(fn: types.FunctionType, node: ast.AST | None = None) -> Origin:

@@ -6,7 +6,8 @@ import pytest
 from conftest import needs_lean
 
 import lilproof._lean
-from lilproof import LeanNotFound, ProofError, _prove, implies, prove, to_lean
+from lilproof import LeanNotFound, ProofError, _prove, implies, prove
+from lilproof._translate import translate
 
 
 def clamp_bounds(lo: int, hi: int, x: int) -> bool:
@@ -38,8 +39,13 @@ def no_lean(monkeypatch):
     monkeypatch.setattr(lilproof._lean, "find_lean", find_lean)
 
 
+def source_of(theorem):
+    """The program `prove` checks and records (importing the compiled header)."""
+    return translate(clamp, theorem, None).source
+
+
 def record_of(theorem):
-    return _prove._record_path(clamp, theorem, to_lean(clamp, theorem))
+    return _prove._record_path(clamp, theorem, source_of(theorem))
 
 
 @needs_lean
@@ -49,14 +55,14 @@ def test_record_notes_the_lean_version_and_is_reused_without_lean(records, monke
     assert record == record_of(clamp_bounds)
     header, source = record.read_text().split("\n", 1)
     assert re.fullmatch(r"-- lilproof: checked with Lean \d+\.\d+\.\d+\S*", header)
-    assert source == to_lean(clamp, clamp_bounds)
+    assert source == source_of(clamp_bounds)
 
     no_lean(monkeypatch)
     prove(clamp_bounds)(clamp)
 
 
 def test_record_without_a_version_header_is_reused(records, monkeypatch):
-    record_of(clamp_bounds).write_text(to_lean(clamp, clamp_bounds))
+    record_of(clamp_bounds).write_text(source_of(clamp_bounds))
     no_lean(monkeypatch)
     prove(clamp_bounds)(clamp)
 
@@ -64,7 +70,7 @@ def test_record_without_a_version_header_is_reused(records, monkeypatch):
 @needs_lean
 def test_check_mode_names_the_lean_that_recorded_a_rejected_proof(monkeypatch):
     record = record_of(clamp_at_most_hi)
-    record.write_text("-- lilproof: checked with Lean 0.0.1\n" + to_lean(clamp, clamp_at_most_hi))
+    record.write_text("-- lilproof: checked with Lean 0.0.1\n" + source_of(clamp_at_most_hi))
     monkeypatch.setenv("LILPROOF", "check")
     with pytest.raises(ProofError) as e:
         prove(clamp_at_most_hi)(clamp)

@@ -64,14 +64,18 @@ Proving needs [Lean 4](https://lean-lang.org/install/) (`elan` installs it). lil
 of the module being proved, so through elan a `lean-toolchain` file beside or above the
 module (e.g. `leanprover/lean4:v4.36.0`) pins the Lean release.
 
+Every generated program imports lilproof's header of lemmas and helpers, which is compiled
+once per Lean release into `~/.cache/lilproof/` (`$XDG_CACHE_HOME`, or `$LILPROOF_CACHE`).
+
 ## Only the author needs Lean
 
 Each proof is recorded in a `.lilproof/` directory beside its module, named after the
 function and theorem and the hash of the generated Lean. A record is a
-`-- lilproof: checked with Lean 4.36.0` line, then the generated Lean. While the Lean is
-unchanged, the record stands in for running Lean. Commit `.lilproof/` and ship it in your
-package: users, CI and production then import without Lean, and without the second or so
-Lean takes per proof.
+`-- lilproof: checked with Lean 4.36.0` line, then the generated Lean (whose import names
+the header by a hash of it, so a lilproof release that changes the header re-proves). While
+the Lean is unchanged, the record stands in for running Lean. Commit `.lilproof/` and ship it
+in your package: users, CI and production then import without Lean, and without the half
+second or so Lean takes per proof.
 
 In CI, rerun every proof and require each to be recorded:
 
@@ -135,7 +139,8 @@ text), which have no Lean `Char`.
 Helpers must be defined before the decorated function is. A theorem must call the function it
 decorates. Stack `@prove` to prove several theorems.
 
-`lilproof.to_lean(func, theorem)` returns the Lean without running it.
+`lilproof.to_lean(func, theorem)` returns the Lean without running it, as one file with
+the header inlined.
 [`examples/`](https://github.com/hyperprior/lilproof/tree/main/examples) has runnable
 examples of each feature.
 
