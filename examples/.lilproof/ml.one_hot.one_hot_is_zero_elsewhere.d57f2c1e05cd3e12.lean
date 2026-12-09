@@ -1,5 +1,5 @@
 -- lilproof: checked with Lean 4.36.0
-import LilProofHeaderf2ea21a2d82e5795
+import LilProofHeader2424f53307748052
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
 set_option maxRecDepth 8192
