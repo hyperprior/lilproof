@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,15 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «spread» («x» : Int) («y» : Int) : Int :=
-  (((«x» * «x») + («y» * «y»)) - (((2 : Int) * «x») * «y»))
+def «midpoint» («lo» : Int) («hi» : Int) : Int :=
+  («lo» + ((«hi» - «lo») / (2 : Int)))
 
-theorem «never_negative» : ∀ («x» : Int) («y» : Int), ((«spread» «x» «y») ≥ (0 : Int)) := by
-  intro «x» «y»
-  unfold spread
-  have h : 0 ≤ (x - y) * (x - y) := by grind
-  grind
+theorem «splits_evenly» : ∀ («lo» : Int) («hi» : Int), (let «m'1» := («midpoint» «lo» «hi»); ((«lo» ≤ «hi») → ((0 : Int) ≤ ((«hi» - «m'1») - («m'1» - «lo»)) ∧ ((«hi» - «m'1») - («m'1» - «lo»)) ≤ (1 : Int)))) := by
+  intro «lo» «hi»
+  grind [«midpoint»]
 
 end LilProof
 
-#print axioms LilProof.«never_negative»
+#print axioms LilProof.«splits_evenly»

@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «abs_diff» («a» : Int) («b» : Int) : Int :=
-  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
+def «is_leap» («year» : Int) : Bool :=
+  (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
 
-theorem «zero_exactly_for_equal_points» : ∀ («a» : Int) («b» : Int), (((«a» = «b») → ((«abs_diff» «a» «b») = (0 : Int))) ∧ ((«a» ≠ «b») → ((«abs_diff» «a» «b») > (0 : Int)))) := by
-  intro «a» «b»
-  grind [«abs_diff»]
+def «days_in_month» («year» : Int) («month» : Int) : Int :=
+  (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
+
+theorem «february_follows_leap_years» : ∀ («year» : Int), (let «leap'1» : Bool := decide ((«is_leap» «year») = true); (((«leap'1» = true) → ((«days_in_month» «year» (2 : Int)) = (29 : Int))) ∧ ((¬(«leap'1» = true)) → ((«days_in_month» «year» (2 : Int)) = (28 : Int))))) := by
+  intro «year»
+  grind [«is_leap», «days_in_month»]
 
 end LilProof
 
-#print axioms LilProof.«zero_exactly_for_equal_points»
+#print axioms LilProof.«february_follows_leap_years»

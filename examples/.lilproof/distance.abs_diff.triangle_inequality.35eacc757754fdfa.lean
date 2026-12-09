@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by

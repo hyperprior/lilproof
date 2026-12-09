@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,16 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «scale» («x» : Int) («lo» : Int) («hi» : Int) : Rat :=
-  ((((«x» : Int) : Rat) - ((«lo» : Int) : Rat)) / (((«hi» : Int) : Rat) - ((«lo» : Int) : Rat)))
+def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
+  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
 
-def «scale'ok» («x» : Int) («lo» : Int) («hi» : Int) : Bool :=
-  (decide ((((«hi» : Int) : Rat) - ((«lo» : Int) : Rat)) ≠ 0))
-
-theorem «lands_in_unit_interval» : ∀ («x» : Int) («lo» : Int) («hi» : Int), (((if («lo» ≥ «hi») then true else (decide ((«scale'ok» «x» «lo» «hi») = true)))) = true ∧ (if («lo» ≥ «hi») then True else ((«lo» ≤ «x» ∧ «x» ≤ «hi») → ((0 : Rat) ≤ («scale» «x» «lo» «hi») ∧ («scale» «x» «lo» «hi») ≤ (1 : Rat))))) := by
-  intro «x» «lo» «hi»
-  grind [«scale», «scale'ok»]
+theorem «keeps_values_already_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), (((List.all «xs» (fun «x'1» => decide («lo» ≤ «x'1» ∧ «x'1» ≤ «hi»))) = true) → ((«clip» «xs» «lo» «hi») = «xs»)) := by
+  intro «xs» «lo» «hi»
+  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
 
 end LilProof
 
-#print axioms LilProof.«lands_in_unit_interval»
+#print axioms LilProof.«keeps_values_already_in_range»

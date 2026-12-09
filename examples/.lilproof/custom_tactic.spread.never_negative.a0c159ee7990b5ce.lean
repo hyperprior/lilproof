@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,15 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «spread» («x» : Int) («y» : Int) : Int :=
+  (((«x» * «x») + («y» * «y»)) - (((2 : Int) * «x») * «y»))
 
-theorem «keeps_values_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «x» ∧ «x» ≤ «hi») → ((«clamp» «lo» «hi» «x») = «x»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+theorem «never_negative» : ∀ («x» : Int) («y» : Int), ((«spread» «x» «y») ≥ (0 : Int)) := by
+  intro «x» «y»
+  unfold spread
+  have h : 0 ≤ (x - y) * (x - y) := by grind
+  grind
 
 end LilProof
 
-#print axioms LilProof.«keeps_values_in_range»
+#print axioms LilProof.«never_negative»

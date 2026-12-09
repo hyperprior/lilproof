@@ -190,8 +190,9 @@ class Program:
         return self.origin
 
 
-# Locals the Python assigns but never reads would each draw a warning, and
-# `decide` on a long statement needs a `Decidable` instance as large as it.
+# Locals the Python assigns but never reads would each draw a warning;
+# `decide` on a long statement needs a `Decidable` instance as large as it,
+# and elaborating a long `and` chain recurses as deep as it is long.
 # The lemmas give `grind` facts it cannot derive itself (its arithmetic is
 # linear): the signs of products and squares, and how `/` and `%` relate for
 # any divisor. `grind_pattern` makes it apply them to every matching term.
@@ -199,6 +200,7 @@ class Program:
 _HEADER = f"""\
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace {NAMESPACE}
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -565,6 +567,14 @@ def _conj(*parts: str | None) -> str | None:
     return present[0] if len(present) == 1 else "(" + " ∧ ".join(present) + ")"
 
 
+def _band(*parts: str | None) -> str | None:
+    """`_conj` for `Bool`s: `&&` of the parts that are not None."""
+    present = [p for p in parts if p is not None]
+    if not present:
+        return None
+    return present[0] if len(present) == 1 else "(" + " && ".join(present) + ")"
+
+
 def _guard(ok: str | None, term: str) -> str:
     """In ok mode, whose terms are `Bool`s: `ok` (a Prop) holds, and then `term`.
     `Bool` rather than `Prop`, so `decide` never needs an instance for a whole
@@ -770,8 +780,8 @@ class _Translator:
                             f"returns {_python(typ)}, but {fn.name} returns {_python(fn.returns)}",
                         )
                     if self.ok_mode:
-                        ok = self.ok(fn, value, env)
-                        return "true" if ok is None else f"(decide {ok})"
+                        ok = self.ok_bool(fn, value, env)
+                        return "true" if ok is None else ok
                     return wrap(code)
                 case ast.If(test=test, body=body, orelse=orelse):
                     cond = self.expect(fn, test, env, PROP)
@@ -1214,6 +1224,26 @@ class _Translator:
                         parts.append(f"(({call}) = true)")
                 return _conj(*parts)
         return None
+
+    def ok_bool(self, fn: _Function, node: ast.expr, env: _Env) -> str | None:
+        """`ok` as a `Bool`. `and`/`or`/`implies` become `&&`/`||`, so only each
+        small condition is decided: one `decide` of a long chain needs a
+        `Decidable` instance as large as the chain."""
+        match node:
+            case ast.BoolOp(op=op, values=values):
+                acc = self.ok_bool(fn, values[-1], env)
+                for v in reversed(values[:-1]):
+                    if acc is not None:
+                        p = f"(decide {self.expect(fn, v, env, PROP)})"
+                        acc = f"(!{p} || {acc})" if isinstance(op, ast.And) else f"({p} || {acc})"
+                    acc = _band(self.ok_bool(fn, v, env), acc)
+                return acc
+            case ast.Call(func=ast.Name(id=name), args=[a, b], keywords=[]) if (
+                name not in env and self.resolve(fn, node, name) is implies
+            ):
+                return _band(self.ok_bool(fn, a, env), self.ok_bool(fn, b, env))
+        ok = self.ok(fn, node, env)
+        return None if ok is None else f"(decide {ok})"
 
     def ok_comprehension(
         self, fn: _Function, node: ast.ListComp | ast.GeneratorExp, env: _Env

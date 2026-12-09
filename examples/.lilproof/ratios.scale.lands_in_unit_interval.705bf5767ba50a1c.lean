@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,16 +107,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «is_leap» («year» : Int) : Bool :=
-  (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
+def «scale» («x» : Int) («lo» : Int) («hi» : Int) : Rat :=
+  ((((«x» : Int) : Rat) - ((«lo» : Int) : Rat)) / (((«hi» : Int) : Rat) - ((«lo» : Int) : Rat)))
 
-def «days_in_month» («year» : Int) («month» : Int) : Int :=
-  (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
+def «scale'ok» («x» : Int) («lo» : Int) («hi» : Int) : Bool :=
+  (decide ((((«hi» : Int) : Rat) - ((«lo» : Int) : Rat)) ≠ 0))
 
-theorem «february_follows_leap_years» : ∀ («year» : Int), (let «leap'1» : Bool := decide ((«is_leap» «year») = true); (((«leap'1» = true) → ((«days_in_month» «year» (2 : Int)) = (29 : Int))) ∧ ((¬(«leap'1» = true)) → ((«days_in_month» «year» (2 : Int)) = (28 : Int))))) := by
-  intro «year»
-  grind [«is_leap», «days_in_month»]
+theorem «lands_in_unit_interval» : ∀ («x» : Int) («lo» : Int) («hi» : Int), (((if («lo» ≥ «hi») then true else (decide ((«scale'ok» «x» «lo» «hi») = true)))) = true ∧ (if («lo» ≥ «hi») then True else ((«lo» ≤ «x» ∧ «x» ≤ «hi») → ((0 : Rat) ≤ («scale» «x» «lo» «hi») ∧ («scale» «x» «lo» «hi») ≤ (1 : Rat))))) := by
+  intro «x» «lo» «hi»
+  grind [«scale», «scale'ok»]
 
 end LilProof
 
-#print axioms LilProof.«february_follows_leap_years»
+#print axioms LilProof.«lands_in_unit_interval»

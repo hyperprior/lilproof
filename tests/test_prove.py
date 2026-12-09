@@ -320,12 +320,7 @@ def facts() -> bool:
         and flagged([1, -1])[1][1] == False
         and 3 in (1, 2, 3)
         and 4 not in (1, None, 3)
-    )
-
-
-def fraction_facts() -> bool:
-    return (
-        mean(1, 2) == Fraction(3, 2)
+        and mean(1, 2) == Fraction(3, 2)
         and Fraction(7, 2) // 1 == 3
         and Fraction(-7, 2) // 1 == -4
         and Fraction(-7, 2) % 2 == Fraction(1, 2)
@@ -343,9 +338,8 @@ def fraction_facts() -> bool:
 
 def test_translation_agrees_with_python():
     assert facts()
-    prove(facts, tactic="decide")(branches)
-    assert fraction_facts()
-    prove(fraction_facts, tactic="decide +kernel")(mean)  # `Rat`'s gcd needs the kernel
+    # One theorem of ~100 facts (#31); `Rat`'s gcd needs the kernel.
+    prove(facts, tactic="decide +kernel")(branches)
 
 
 def quotient_times_divisor_at_most(a: int, b: int) -> bool:

@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,16 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «is_leap» («year» : Int) : Bool :=
+  (decide (((«year» % (4 : Int)) = (0 : Int)) ∧ (((«year» % (100 : Int)) ≠ (0 : Int)) ∨ ((«year» % (400 : Int)) = (0 : Int)))))
 
-theorem «stays_in_range» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«lo» ≤ «hi») → («lo» ≤ («clamp» «lo» «hi» «x») ∧ («clamp» «lo» «hi» «x») ≤ «hi»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+def «days_in_month» («year» : Int) («month» : Int) : Int :=
+  (if («month» = (2 : Int)) then (if ((«is_leap» «year») = true) then (29 : Int) else (28 : Int)) else (if ((«month» = (4 : Int)) ∨ («month» = (6 : Int)) ∨ («month» = (9 : Int)) ∨ («month» = (11 : Int))) then (30 : Int) else (31 : Int)))
+
+theorem «thirty_days_hath_september» : ∀ («year» : Int), (((«days_in_month» «year» (9 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (4 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (6 : Int)) = (30 : Int)) ∧ ((«days_in_month» «year» (11 : Int)) = (30 : Int))) := by
+  intro «year»
+  grind [«is_leap», «days_in_month»]
 
 end LilProof
 
-#print axioms LilProof.«stays_in_range»
+#print axioms LilProof.«thirty_days_hath_september»

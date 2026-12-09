@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clamp» («lo» : Int) («hi» : Int) («x» : Int) : Int :=
-  (Max.max «lo» (Min.min «hi» «x»))
+def «midpoint» («lo» : Int) («hi» : Int) : Int :=
+  («lo» + ((«hi» - «lo») / (2 : Int)))
 
-theorem «is_idempotent» : ∀ («lo» : Int) («hi» : Int) («x» : Int), ((«clamp» «lo» «hi» («clamp» «lo» «hi» «x»)) = («clamp» «lo» «hi» «x»)) := by
-  intro «lo» «hi» «x»
-  grind [«clamp»]
+theorem «matches_textbook_form» : ∀ («lo» : Int) («hi» : Int), ((«midpoint» «lo» «hi») = ((«lo» + «hi») / (2 : Int))) := by
+  intro «lo» «hi»
+  grind [«midpoint»]
 
 end LilProof
 
-#print axioms LilProof.«is_idempotent»
+#print axioms LilProof.«matches_textbook_form»

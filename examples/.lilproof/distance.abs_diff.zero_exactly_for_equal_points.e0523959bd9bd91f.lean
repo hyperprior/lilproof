@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,16 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clean_age» («age» : Option Int) : Int :=
-  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
+def «abs_diff» («a» : Int) («b» : Int) : Int :=
+  (let «abs'1» := («a» - «b»); if «abs'1» < 0 then (-«abs'1») else «abs'1»)
 
-def «clean_age'ok» («age» : Option Int) : Bool :=
-  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
-
-theorem «keeps_plausible_ages» : ∀ («age» : Option Int), (((decide (((«age» ≠ (none : Option Int)) → ((«age» ≠ none) ∧ (((0 : Int) ≤ (Option.getD «age» 0)) → («age» ≠ none)))) ∧ ((«clean_age'ok» «age») = true)))) = true ∧ (((«age» ≠ (none : Option Int)) ∧ ((0 : Int) ≤ (Option.getD «age» 0) ∧ (Option.getD «age» 0) ≤ (120 : Int))) → ((some («clean_age» «age»)) = «age»))) := by
-  intro «age»
-  grind [«clean_age», «clean_age'ok»]
+theorem «zero_exactly_for_equal_points» : ∀ («a» : Int) («b» : Int), (((«a» = «b») → ((«abs_diff» «a» «b») = (0 : Int))) ∧ ((«a» ≠ «b») → ((«abs_diff» «a» «b») > (0 : Int)))) := by
+  intro «a» «b»
+  grind [«abs_diff»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_plausible_ages»
+#print axioms LilProof.«zero_exactly_for_equal_points»

@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «midpoint» («lo» : Int) («hi» : Int) : Int :=
-  («lo» + ((«hi» - «lo») / (2 : Int)))
+def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
+  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
 
-theorem «is_between» : ∀ («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → («lo» ≤ («midpoint» «lo» «hi») ∧ («midpoint» «lo» «hi») ≤ «hi»)) := by
-  intro «lo» «hi»
-  grind [«midpoint»]
+theorem «all_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → ((List.all («clip» «xs» «lo» «hi») (fun «y'1» => decide («lo» ≤ «y'1» ∧ «y'1» ≤ «hi»))) = true)) := by
+  intro «xs» «lo» «hi»
+  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
 
 end LilProof
 
-#print axioms LilProof.«is_between»
+#print axioms LilProof.«all_in_range»

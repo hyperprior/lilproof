@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,16 +107,13 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clean_age» («age» : Option Int) : Int :=
-  (if («age» = (none : Option Int)) then (0 : Int) else (Max.max (0 : Int) (Min.min (Option.getD «age» 0) (120 : Int))))
+def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
+  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
 
-def «clean_age'ok» («age» : Option Int) : Bool :=
-  (if («age» = (none : Option Int)) then true else (decide («age» ≠ none)))
-
-theorem «is_valid» : ∀ («age» : Option Int), (((decide ((«clean_age'ok» «age») = true))) = true ∧ ((0 : Int) ≤ («clean_age» «age») ∧ («clean_age» «age») ≤ (120 : Int))) := by
-  intro «age»
-  grind [«clean_age», «clean_age'ok»]
+theorem «keeps_length» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((Int.ofNat (List.length («clip» «xs» «lo» «hi»))) = (Int.ofNat (List.length «xs»))) := by
+  intro «xs» «lo» «hi»
+  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
 
 end LilProof
 
-#print axioms LilProof.«is_valid»
+#print axioms LilProof.«keeps_length»

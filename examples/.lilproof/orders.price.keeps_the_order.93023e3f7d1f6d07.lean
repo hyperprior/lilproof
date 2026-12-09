@@ -1,6 +1,7 @@
 -- lilproof: checked with Lean 4.36.0
 set_option linter.unusedVariables false
 set_option synthInstance.maxSize 4096
+set_option maxRecDepth 8192
 namespace LilProof
 
 theorem «lilproof'mul_self_nonneg» (a : Int) : 0 ≤ a * a := by
@@ -106,13 +107,27 @@ def «lilproof'drop» {α : Type} (xs : List α) (a : Int) : List α :=
 def «lilproof'range» (a b : Int) : List Int :=
   (List.range (b - a).toNat).map (fun i => a + Int.ofNat i)
 
-def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
-  (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
+@[ext, grind ext] structure «Order» where
+  «quantity» : Int
+  «unit_price» : Int
+  «coupon» : Option Int
+deriving DecidableEq, Inhabited
 
-theorem «keeps_length» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((Int.ofNat (List.length («clip» «xs» «lo» «hi»))) = (Int.ofNat (List.length «xs»))) := by
-  intro «xs» «lo» «hi»
-  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
+@[ext, grind ext] structure «Line» where
+  «order» : «Order»
+  «total» : Int
+deriving DecidableEq, Inhabited
+
+def «price» («o» : «Order») : «Line» :=
+  (let «total'1» := ((«Order».«quantity» «o») * («Order».«unit_price» «o»)); (let «if'2» : Bool := decide ((«Order».«coupon» «o») ≠ (none : Option Int)); let «total'4» := (if («if'2» = true) then (let «total'3» := (Max.max (0 : Int) («total'1» - (Max.max (0 : Int) (Option.getD («Order».«coupon» «o») 0)))); «total'3») else «total'1»); («Line».mk «o» «total'4»)))
+
+def «price'ok» («o» : «Order») : Bool :=
+  (let «total'1» := ((«Order».«quantity» «o») * («Order».«unit_price» «o»)); (let «if'2» : Bool := decide ((«Order».«coupon» «o») ≠ (none : Option Int)); ((if («if'2» = true) then (decide ((«Order».«coupon» «o») ≠ none) && (let «total'3» := (Max.max (0 : Int) («total'1» - (Max.max (0 : Int) (Option.getD («Order».«coupon» «o») 0)))); true)) else true) && (let «total'5» := (if («if'2» = true) then (let «total'4» := (Max.max (0 : Int) («total'1» - (Max.max (0 : Int) (Option.getD («Order».«coupon» «o») 0)))); «total'4») else «total'1»); true))))
+
+theorem «keeps_the_order» : ∀ («o» : «Order»), (((decide ((«price'ok» «o») = true))) = true ∧ ((«Line».«order» («price» «o»)) = «o»)) := by
+  intro «o»
+  grind [«price», «price'ok»]
 
 end LilProof
 
-#print axioms LilProof.«keeps_length»
+#print axioms LilProof.«keeps_the_order»
