@@ -43,10 +43,10 @@ def «lilproof'range» (a b : Int) : List Int :=
 def «clip» («xs» : List Int) («lo» : Int) («hi» : Int) : List Int :=
   (List.map (fun «x'1» => (Max.max «lo» (Min.min «hi» «x'1»))) «xs»)
 
-theorem «all_in_range» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((«lo» ≤ «hi») → ((List.all («clip» «xs» «lo» «hi») (fun «y'1» => decide («lo» ≤ «y'1» ∧ «y'1» ≤ «hi»))) = true)) := by
+theorem «keeps_length» : ∀ («xs» : List Int) («lo» : Int) («hi» : Int), ((Int.ofNat (List.length («clip» «xs» «lo» «hi»))) = (Int.ofNat (List.length «xs»))) := by
   intro «xs» «lo» «hi»
-  grind [«clip»]
+  first | grind [«clip»] | (induction «xs» <;> grind [«clip»])
 
 end LilProof
 
-#print axioms LilProof.«all_in_range»
+#print axioms LilProof.«keeps_length»

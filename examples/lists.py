@@ -1,5 +1,6 @@
 """Lists, comprehensions and aggregates: a preprocessing step that clips
-values into a range, proved for every list, not the ones a test tries."""
+values into a range, proved for every list, not the ones a test tries. The
+third theorem needs induction over `xs`, which the default proof tries."""
 
 from lilproof import ProofError, implies, prove
 
@@ -12,8 +13,13 @@ def keeps_length(xs: list[int], lo: int, hi: int) -> bool:
     return len(clip(xs, lo, hi)) == len(xs)
 
 
+def keeps_values_already_in_range(xs: list[int], lo: int, hi: int) -> bool:
+    return implies(all(lo <= x <= hi for x in xs), clip(xs, lo, hi) == xs)
+
+
 @prove(all_in_range)
 @prove(keeps_length)
+@prove(keeps_values_already_in_range)
 def clip(xs: list[int], lo: int, hi: int) -> list[int]:
     return [max(lo, min(hi, x)) for x in xs]
 

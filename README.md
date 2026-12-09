@@ -41,7 +41,8 @@ ProofError: example.py:3: clamp_bounds: false: clamp_bounds(lo=0, hi=-1, x=0) re
 When there is no counterexample, the error has Lean's messages, each pointing at the Python
 function it is about, and the generated Lean. The default proof is `grind` told to unfold
 every translated function, with lemmas about the signs of products and squares (so
-`x * x >= 0` needs no help). `tactic=` replaces it
+`x * x >= 0` needs no help); for a theorem about lists it also tries induction on each list.
+`tactic=` replaces it
 ([`examples/custom_tactic.py`](https://github.com/hyperprior/lilproof/blob/main/examples/custom_tactic.py)
 gives `grind` a hint):
 

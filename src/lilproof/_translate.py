@@ -1077,6 +1077,11 @@ def translate(func: types.FunctionType, theorem: types.FunctionType, tactic: str
     defs = [*tr.def_names, *sorted(tr.helpers)]
     if tactic is None:
         tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
+        lists = [lean_name(p) for p, t in thm.params if t == LIST]
+        if lists:
+            # Facts about whole lists often need induction; try each list.
+            tries = [tactic, *(f"(induction {xs} <;> {tactic})" for xs in lists)]
+            tactic = "first | " + " | ".join(tries)
     head = f"theorem {lean_name(thm.name)} :"
     if thm.params:
         head += f" ∀ {_binders(thm.params)}, {statement} := by\n"

@@ -228,6 +228,18 @@ def test_list_comprehension_proofs():
     prove(clipping_keeps_the_length)(clip_all)
 
 
+def positives_total(xs: list[int]) -> int:
+    return sum(x for x in xs if x > 0)
+
+
+def positives_total_is_non_negative(xs: list[int]) -> bool:
+    return positives_total(xs) >= 0
+
+
+def test_facts_that_need_induction_prove_by_default():
+    prove(positives_total_is_non_negative)(positives_total)
+
+
 LIMIT: Final = 10
 
 
