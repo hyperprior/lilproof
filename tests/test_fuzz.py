@@ -15,7 +15,7 @@ from fractions import Fraction
 from conftest import needs_lean
 
 from lilproof import _lean
-from lilproof._translate import _HEADER, NAMESPACE, translate
+from lilproof._translate import _HEADER_BODY, NAMESPACE, translate
 
 SEED = int(os.environ.get("LILPROOF_FUZZ_SEED", "0"))  # CI runs 0; try others locally
 FUNCTIONS = 100
@@ -57,6 +57,7 @@ class Generator:
         kinds += ["len", "sum", "index", "aggregate", "optional", "field", "tuple", "fraction"]
         kinds.append("method")
         kinds.append("model")
+        kinds.append("array")
         kinds.append("str")
         if self.int_helpers:
             kinds.append("call")
@@ -106,6 +107,8 @@ class Generator:
             case "field":
                 row = self.row_expr(names, depth - 1)
                 return f"{row}.a" if r.random() < 0.6 else f"({row}.b + 0)"
+            case "array":  # ValueError for a negative dimension or mismatched shapes
+                return self.array_expr(names, depth - 1)
             case "model":  # pydantic's ValidationError unless -3 <= v <= 5 and tag is "a" or "é"
                 tag = self.str_expr(names, depth - 1)
                 score = f"Score(tag={tag}, v={sub()})"
@@ -177,6 +180,29 @@ class Generator:
         if self.rng.random() < 0.5:
             out += f" if {self.bool_expr(inner, max(depth - 1, 0))}"
         return out
+
+    def array_expr(self, names: list[str], depth: int) -> str:
+        """An int read off NumPy arrays built from small, possibly negative, dimensions."""
+        r = self.rng
+
+        def dim() -> str:
+            return f"({self.int_expr(names, depth)} % 4 - 1)"  # -1 to 2
+
+        a = f"np.zeros(({dim()}, {dim()}))"
+        match r.choice(["matmul", "vector", "broadcast", "reshape", "T", "len", "size"]):
+            case "matmul":
+                return f"({a} @ np.zeros(({dim()}, {dim()}))).shape[{r.choice([0, 1, -1])}]"
+            case "vector":
+                return f"(np.ones({dim()}) @ {a}).shape[0]"
+            case "broadcast":
+                return f"np.maximum({a}, np.zeros(({dim()}, 1, {dim()}))).shape[1]"
+            case "reshape":
+                return f"{a}.reshape({dim()}, {r.choice(['-1', dim()])}).shape[1]"
+            case "T":
+                return f"({a}.T + 1).shape[0]"
+            case "len":
+                return f"len(np.zeros({r.choice([dim(), '()'])}))"
+        return f"{a}.size + {a}.ndim"
 
     def bool_expr(self, names: list[str], depth: int) -> str:
         r = self.rng
@@ -510,7 +536,7 @@ def _module(tmp_path, rng: random.Random):
     source = (
         "from dataclasses import dataclass\nfrom fractions import Fraction\n"
         "from typing import Final, Literal\n\n"
-        "from pydantic import BaseModel, ConfigDict, Field\n\n"
+        "import numpy as np\nfrom pydantic import BaseModel, ConfigDict, Field\n\n"
         "from lilproof import implies, theorem\n\n"
         "K: Final = 7\nNEG: Final[int] = -3\nON: Final = True\n\n\n"
         "@dataclass(frozen=True)\nclass Row:\n    a: int\n    b: int | None\n    ok: bool\n\n\n"
@@ -624,7 +650,7 @@ def test_lean_computes_what_python_computes(tmp_path):
 
     # Merge every program into one file; helpers shared between them appear once.
     seen: set[str] = set()
-    lines = [*_HEADER.splitlines(), ""]
+    lines = [*_HEADER_BODY.splitlines(), ""]
     owners: list[tuple[int, str]] = []  # (first Lean line, Python function)
     recursive: dict[str, list[str]] = {}  # each program's recursive defs
     for name in theorems:

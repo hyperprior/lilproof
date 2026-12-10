@@ -28,7 +28,8 @@ Lean's kernel prove the theorem for all inputs.
   versions, `--frozen` and `--prune`. `tests/test_examples.py` runs
   `lilproof check --frozen` on each example. `tests/test_fuzz.py` generates random functions from the subset
   (fixed `SEED`), runs them in Python, and has Lean's kernel compute the same results in
-  one batched file.
+  one batched file. `tests/test_arrays.py` checks the header's NumPy shape rules against
+  NumPy on a grid of small shapes.
 - `examples/`: runnable scripts with committed `.lilproof/` records and `data/`, copied
   into the `lilproof-cli` wheel (not the library) for `lilproof guide examples [NAME]`;
   the first sentence of each module docstring is its summary. New features get an

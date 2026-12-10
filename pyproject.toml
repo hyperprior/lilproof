@@ -21,6 +21,7 @@ Repository = "https://github.com/hyperprior/lilproof"
 [dependency-groups]
 dev = [
     "lilproof-cli", # the `lilproof` command, from cli/
+    "numpy>=2", # arrays as shapes (tests, examples)
     "pydantic>=2.10", # models as records (tests, examples)
     "pytest>=8",
     "ruff>=0.17",

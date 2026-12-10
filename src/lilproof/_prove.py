@@ -13,6 +13,7 @@ import math
 import os
 import random
 import re
+import sys
 import types
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import TypeVar
 
 from . import _lean
 from ._translate import (
+    ARRAY,
     FRAC,
     HEADER_MODULE,
     HEADER_SOURCE,
@@ -27,6 +29,7 @@ from ._translate import (
     LIST,
     OPT,
     PROP,
+    SHAPE,
     STR,
     Program,
     _ListOf,
@@ -340,7 +343,7 @@ def _failure(
         failed = {id(program.declaration_of_line(m.line)) for m in result.errors}
         candidates = [(t, p) for t, p, d in program.lemmas if id(d) in failed]
         for t, params in [*candidates, (theorem, program.params)]:
-            found = _counterexample(params, func, t)
+            found = _counterexample(params, func, t, arrays="«lilproof'fits»" in program.source)
             if found is not None:
                 false = t
                 break
@@ -385,6 +388,8 @@ _INT_PROBES = (0, 1, -1, 2, -2, 3, -3, 7, -7, 10, -10, 100, -100)
 _BOOL_PROBES = (False, True)
 _LIST_PROBES = ((), (0,), (1,), (-1,), (2, -3), (-2, -2), (3, 1, 2), (0, 5, -5, 1))
 _OPTIONAL_PROBES = (None, 0, 1, -1, 2, -2, 7, -7)
+_SMALL_INT_PROBES = (0, 1, -1, 2, 3, -2, 4)
+_SHAPE_PROBES = ((), (0,), (1,), (3,), (2, 3), (3, 2), (1, 3), (2, 2), (0, 3), (2, 1, 3), (2, 3, 4))
 _FRACTION_PROBES = tuple(
     fractions.Fraction(n, d)
     for n, d in ((0, 1), (1, 1), (-1, 1), (1, 2), (-1, 2), (3, 2), (-3, 2), (2, 1), (1, 3), (-7, 4))
@@ -401,6 +406,8 @@ def _probes(typ: str) -> tuple[object, ...]:
         return _combinations([_probes(t) + _boundaries(typ, n) for n, t in typ.fields])
     if isinstance(typ, _TupleOf):
         return _combinations([_probes(t) for t in typ.items])
+    if typ in (ARRAY, SHAPE):  # arrays are built from these shapes
+        return _SHAPE_PROBES
     if isinstance(typ, _ListOf) and typ != LIST:
         # Every element alone, then a few longer lists, repeats included.
         items = _probes(typ.elem)
@@ -447,6 +454,10 @@ def _combinations(pools: list[tuple[object, ...]]) -> tuple[tuple[object, ...], 
 
 def _fresh(probe: object, typ: str) -> object:
     """The Python value of a probe of `typ`, with new lists."""
+    if typ == ARRAY:
+        return sys.modules["numpy"].zeros(probe)
+    if typ == SHAPE:
+        return tuple(probe)
     if isinstance(typ, _ListOf):
         return [_fresh(x, typ.elem) for x in probe]
     if isinstance(typ, _TupleOf):
@@ -458,15 +469,21 @@ def _fresh(probe: object, typ: str) -> object:
 
 
 def _counterexample(
-    params: tuple[tuple[str, str], ...], func: types.FunctionType, theorem: types.FunctionType
+    params: tuple[tuple[str, str], ...],
+    func: types.FunctionType,
+    theorem: types.FunctionType,
+    *,
+    arrays: bool = False,
 ) -> tuple[dict[str, int | bool], str] | None:
     """Run the theorem, whose parameters are `params`, in Python on sample inputs,
-    looking for one where it returns False or raises; the inputs and what happened."""
+    looking for one where it returns False or raises; the inputs and what happened.
+    With `arrays` (NumPy builds arrays from the ints) ints stay small: an array's
+    size is the product of its dimensions."""
     names = [p for p, _ in params]
-    probes = [_probes(t) for _, t in params]
+    probes = [_SMALL_INT_PROBES if arrays and t == INT else _probes(t) for _, t in params]
     runnable = _bind(theorem, func)
-    if math.prod(len(p) for p in probes) <= _BUDGET:
-        inputs = itertools.product(*probes)
+    if math.prod(len(p) for p in probes) <= _BUDGET or arrays:
+        inputs = itertools.islice(itertools.product(*probes), _BUDGET)
     else:
         rng = random.Random(0)
         wide = [*_INT_PROBES, *range(-1000, 1001)]
@@ -481,6 +498,8 @@ def _counterexample(
             holds = runnable(*args)
         except (ZeroDivisionError, IndexError, ValueError, TypeError, AssertionError) as e:
             return dict(zip(names, args)), f"raises {type(e).__name__}"
+        except MemoryError:  # an array too large to try
+            continue
         except Exception:  # noqa: BLE001
             # The translated subset raises nothing else, so this is an
             # environment problem (say, a helper not bound yet): give up.
