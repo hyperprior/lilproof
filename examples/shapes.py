@@ -3,7 +3,7 @@
 import numpy as np
 from numpy.typing import NDArray
 
-from lilproof import ProofError, check, prove, theorem
+from lilproof import ProofError, check, fits, prove, theorem
 
 
 @theorem
@@ -29,8 +29,8 @@ def conv_output_size(n: int, kernel: int, stride: int, padding: int) -> int:
 
 @theorem
 def a_row_bias_keeps_the_shape(x: NDArray[np.float64], bias: NDArray[np.float64]) -> bool:
-    if x.ndim != 2 or bias.shape != (x.shape[1],):
-        return True
+    if x.ndim != 2 or bias.shape != (x.shape[1],) or not fits(x.shape):
+        return True  # `fits`: a float64 array this size NumPy can make
     return add_bias(x, bias).shape == x.shape
 
 
@@ -41,8 +41,10 @@ def add_bias(x: NDArray[np.float64], bias: NDArray[np.float64]) -> NDArray[np.fl
 
 @theorem
 def one_row_of_logits_per_image(b: int, c: int, h: int, w: int, k: int) -> bool:
-    if b <= 0 or c < 0 or h < 0 or w < 0 or k < 0:
+    if b <= 0 or c <= 0 or h <= 0 or w <= 0 or k <= 0:
         return True  # `reshape(b, -1)` raises for an empty batch
+    if not (fits((b, c, h, w)) and fits((c * h * w, k)) and fits((k,)) and fits((b, k))):
+        return True  # NumPy raises ValueError for arrays too large to make
     images = np.zeros((b, c, h, w))
     return logits(images, np.zeros((c * h * w, k)), np.zeros(k)).shape == (b, k)
 
@@ -58,7 +60,9 @@ def logits(
 
 @theorem
 def a_layer_sized_for_one_channel(b: int, c: int, h: int, w: int, k: int) -> bool:
-    if b <= 0 or c < 0 or h < 0 or w < 0 or k < 0:
+    if b <= 0 or c < 0 or h <= 0 or w <= 0 or k <= 0:
+        return True
+    if not (fits((b, c, h, w)) and fits((h * w, k)) and fits((k,)) and fits((b, k))):
         return True
     images = np.zeros((b, c, h, w))
     return logits(images, np.zeros((h * w, k)), np.zeros(k)).shape == (b, k)
@@ -69,4 +73,4 @@ if __name__ == "__main__":
     try:  # the weights forget the channels: `@` raises when c != 1
         check(prove(a_layer_sized_for_one_channel)(logits))
     except ProofError as e:
-        print(e)  # false: a_layer_sized_for_one_channel(b=1, c=0, h=1, w=1, k=0) raises ValueError
+        print(e)  # false: a_layer_sized_for_one_channel(b=1, c=0, h=1, w=1, k=1) raises ValueError

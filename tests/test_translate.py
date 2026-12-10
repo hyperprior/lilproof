@@ -11,7 +11,7 @@ import pytest
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from lilproof import Unsupported, prove, requires, theorem, to_lean
+from lilproof import Unsupported, fits, prove, requires, theorem, to_lean
 
 LIMIT = 10
 SCALE: Final = 3
@@ -267,6 +267,30 @@ def shape_from_list(x: int) -> int:
     return np.zeros([x, 2]).ndim
 
 
+def shape_is_no_empty_list(x: int) -> bool:
+    return np.zeros(x).shape[1:] == []
+
+
+def numpy_shadowed(x: int) -> int:
+    y = np.zeros(x)  # noqa: F823 (`np` is local throughout: UnboundLocalError here)
+    np = 1  # noqa: F841
+    return y.ndim
+
+
+def maximum_of_ints(x: int) -> int:
+    return np.maximum(2, 3).ndim + x
+
+
+def array_in_place(x: int) -> int:
+    a = np.zeros((x, 1))
+    a += np.zeros((x, 3))  # NumPy raises: in place, `a` cannot grow
+    return a.ndim
+
+
+def fits_of_int(x: int) -> bool:
+    return fits(x)
+
+
 def mutable_record(x: int) -> int:
     return Mutable(x).a
 
@@ -394,6 +418,11 @@ TARGET = None
         (array_keyword, "takes no keyword arguments"),
         (shape_is_no_list, "compare ints"),
         (shape_from_list, "a shape is a tuple of ints"),
+        (shape_is_no_empty_list, "compare ints"),
+        (numpy_shadowed, "unsupported expression"),
+        (maximum_of_ints, "needs an array operand"),
+        (fits_of_int, "expected a tuple"),
+        (array_in_place, "not updated in place"),
         (validated_model, "no validators"),
         (aliased_model, "a default or an alias"),
         (defaulted_model, "a default or an alias"),

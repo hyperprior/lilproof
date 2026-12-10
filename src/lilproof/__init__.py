@@ -25,7 +25,7 @@ from ._prove import (
     theorem,
     to_lean,
 )
-from ._translate import Unsupported, implies
+from ._translate import Unsupported, fits, implies
 
 __all__ = [
     "LeanNotFound",
@@ -34,6 +34,7 @@ __all__ = [
     "Unsupported",
     "check",
     "check_paths",
+    "fits",
     "implies",
     "prove",
     "requires",

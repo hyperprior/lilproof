@@ -18,6 +18,7 @@ from lilproof import (
     ProofError,
     _prove,
     check,
+    fits,
     implies,
     prove,
     requires,
@@ -759,14 +760,18 @@ def classify(b: int, h: int, w: int) -> NDArray[np.float64]:
 
 @theorem
 def classify_maps_images_to_logits(b: int, h: int, w: int) -> bool:
-    if b <= 0 or h < 0 or w < 0:
+    if b <= 0 or h <= 0 or w <= 0:
         return True
+    if not (fits((b, 3, h, w)) and fits((3 * h * w, 10)) and fits((b, 10))):
+        return True  # NumPy raises ValueError for arrays it cannot make
     return classify(b, h, w).shape == (b, 10)
 
 
 @theorem
 def classify_any_batch(b: int, h: int, w: int) -> bool:
     if b < 0 or h < 0 or w < 0:
+        return True
+    if not (fits((b, 3, h, w)) and fits((3 * h * w, 10)) and fits((b, 10))):
         return True
     return classify(b, h, w).shape == (b, 10)  # `reshape(0, -1)` raises
 
@@ -777,7 +782,7 @@ def add_bias(x: NDArray[np.float64], bias: NDArray[np.float64]) -> NDArray[np.fl
 
 @theorem
 def a_row_bias_keeps_the_shape(x: NDArray[np.float64], bias: NDArray[np.float64]) -> bool:
-    if x.ndim != 2 or bias.shape != (x.shape[1],):
+    if x.ndim != 2 or bias.shape != (x.shape[1],) or not fits(x.shape):
         return True
     return add_bias(x, bias).shape == x.shape
 

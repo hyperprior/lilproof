@@ -162,6 +162,19 @@ def implies(p: bool, q: bool) -> bool:
     return (not p) or q
 
 
+def fits(shape: tuple[int, ...]) -> bool:
+    """Whether NumPy (2, on a 64-bit platform) can make a float64 array of `shape`
+    without raising ValueError: at most 64 dimensions, each in [0, 2**63 - 1], and 8
+    bytes times the product of the nonzero ones at most 2**63 - 1. Guard a theorem
+    about arrays sized by its parameters with it: NumPy raises for larger ones."""
+    size = 8
+    for d in shape:
+        if not 0 <= d <= 2**63 - 1:
+            return False
+        size *= d or 1
+    return len(shape) <= 64 and size <= 2**63 - 1
+
+
 def lean_name(name: str) -> str:
     # «» quotes any identifier, so Python names never clash with Lean keywords.
     return f"«{name}»"
@@ -394,28 +407,39 @@ theorem «lilproof'rat_len_cons_mul» {{α : Type}} (x : α) (t : List α) (m : 
     ((((x :: t).length : Nat) : Int) : Rat) * m = (((t.length : Nat) : Int) : Rat) * m + m := by
   simp; grind
 grind_pattern «lilproof'rat_len_cons_mul» => ((((x :: t).length : Nat) : Int) : Rat) * m
--- Multiplying by a non-negative number keeps an order (`grind`'s arithmetic is linear).
-theorem «lilproof'mul_le_mul_left» (a b c : Int) : 0 ≤ a → b ≤ c → a * b ≤ a * c :=
-  fun h1 h2 => Int.mul_le_mul_of_nonneg_left h2 h1
-grind_pattern «lilproof'mul_le_mul_left» => a * b, a * c
-theorem «lilproof'mul_le_mul_right» (a b c : Int) : 0 ≤ a → b ≤ c → b * a ≤ c * a :=
-  fun h1 h2 => Int.mul_le_mul_of_nonneg_right h2 h1
-grind_pattern «lilproof'mul_le_mul_right» => b * a, c * a
-theorem «lilproof'rat_mul_le_mul_left» (a b c : Rat) : 0 ≤ a → b ≤ c → a * b ≤ a * c :=
-  fun h1 h2 => Rat.mul_le_mul_of_nonneg_left h2 h1
-grind_pattern «lilproof'rat_mul_le_mul_left» => a * b, a * c
-theorem «lilproof'rat_mul_le_mul_right» (a b c : Rat) : 0 ≤ a → b ≤ c → b * a ≤ c * a :=
-  fun h1 h2 => Rat.mul_le_mul_of_nonneg_right h2 h1
-grind_pattern «lilproof'rat_mul_le_mul_right» => b * a, c * a
 -- A non-empty list's sum is between `len * min` and `len * max` (so a mean is between
 -- `min` and `max`); `a / n` against `m` for `n > 0`.
 theorem «lilproof'sum_le» (xs : List Int) :
     xs ≠ [] → xs.sum ≤ ((xs.length : Nat) : Int) * xs.max?.getD 0 := by
-  induction xs <;> grind
+  induction xs with
+  | nil => intro h; contradiction
+  | cons x t ih =>
+    intro _
+    by_cases ht : t = []
+    · subst ht; simp
+    · have h1 := ih ht
+      have hx : x ≤ (x :: t).max?.getD 0 := «lilproof'le_max» _ _ (by simp)
+      have hm : t.max?.getD 0 ≤ (x :: t).max?.getD 0 := by
+        rw [«lilproof'max_cons»]; simp only [ht, ite_false]; grind
+      have h2 := Int.mul_le_mul_of_nonneg_left hm (Int.natCast_nonneg t.length)
+      rw [List.sum_cons, «lilproof'len_cons_mul»]
+      grind
 grind_pattern «lilproof'sum_le» => xs.sum, xs.max?
 theorem «lilproof'sum_ge» (xs : List Int) :
     xs ≠ [] → ((xs.length : Nat) : Int) * xs.min?.getD 0 ≤ xs.sum := by
-  induction xs <;> grind
+  induction xs with
+  | nil => intro h; contradiction
+  | cons x t ih =>
+    intro _
+    by_cases ht : t = []
+    · subst ht; simp
+    · have h1 := ih ht
+      have hx : (x :: t).min?.getD 0 ≤ x := «lilproof'min_le» _ _ (by simp)
+      have hm : (x :: t).min?.getD 0 ≤ t.min?.getD 0 := by
+        rw [«lilproof'min_cons»]; simp only [ht, ite_false]; grind
+      have h2 := Int.mul_le_mul_of_nonneg_left hm (Int.natCast_nonneg t.length)
+      rw [List.sum_cons, «lilproof'len_cons_mul»]
+      grind
 grind_pattern «lilproof'sum_ge» => xs.sum, xs.min?
 theorem «lilproof'rat_sum_le» (xs : List Rat) :
     xs ≠ [] → xs.sum ≤ (((xs.length : Nat) : Int) : Rat) * xs.max?.getD 0 := by
@@ -701,39 +725,63 @@ _SHAPES = """\
 def «lilproof'prod» : List Int → Int
   | [] => 1
   | d :: ds => d * «lilproof'prod» ds
-def «lilproof'nonneg» : List Int → Bool
+-- Whether NumPy (2, 64-bit) can make a float64 array of shape `dims`, else ValueError:
+-- at most 64 dimensions, each in [0, 2^63 - 1], and 8 bytes times the product of the
+-- nonzero ones at most 2^63 - 1 (a float32 array needs half: 8 is never too lenient).
+-- `lilproof.fits` is the same test in Python.
+-- 2^63 - 1, irreducible: proofs compare sizes with it, never compute it.
+@[irreducible] def «lilproof'maxSize» : Int := 9223372036854775807
+def «lilproof'inRange» : List Int → Bool
   | [] => true
-  | d :: ds => decide (0 ≤ d) && «lilproof'nonneg» ds
--- `np.zeros(dims)`: ValueError for a negative dimension.
+  | d :: ds => decide (0 ≤ d ∧ d ≤ «lilproof'maxSize») && «lilproof'inRange» ds
+def «lilproof'prodNZ» : List Int → Int
+  | [] => 1
+  | d :: ds => (if d = 0 then 1 else d) * «lilproof'prodNZ» ds
+def «lilproof'fits» (dims : List Int) : Bool :=
+  «lilproof'inRange» dims && decide (dims.length ≤ 64) &&
+    decide (8 * «lilproof'prodNZ» dims ≤ «lilproof'maxSize»)
+-- `np.zeros(dims)`, and an operation's new array: ValueError unless NumPy can make it.
 def «lilproof'zeros» (dims : List Int) : Option (List Int) :=
-  if «lilproof'nonneg» dims then some dims else none
+  if «lilproof'fits» dims then some dims else none
+def «lilproof'alloc» (shape : Option (List Int)) : Option (List Int) :=
+  shape.bind «lilproof'zeros»
+-- Each rule is a total shape and a test that NumPy raises nothing (`…Ok`); the
+-- translation uses the two apart, so a proof meets no `Option`s.
 -- Broadcasting, aligned at the right: equal dimensions, or one of them 1.
-def «lilproof'zipDims» : List Int → List Int → Option (List Int)
-  | [], [] => some []
-  | x :: xs, y :: ys =>
-    let d := if x = y ∨ y = 1 then some x else if x = 1 then some y else none
-    d.bind fun d => («lilproof'zipDims» xs ys).map (d :: ·)
-  | _, _ => none
-def «lilproof'broadcast» (a b : List Int) : Option (List Int) :=
+def «lilproof'bdims» : List Int → List Int → List Int
+  | x :: xs, y :: ys => (if x = y ∨ y = 1 then x else y) :: «lilproof'bdims» xs ys
+  | _, _ => []
+def «lilproof'bok» : List Int → List Int → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => decide (x = y ∨ y = 1 ∨ x = 1) && «lilproof'bok» xs ys
+  | _, _ => false
+def «lilproof'pad» (n : Nat) (a : List Int) : List Int := List.replicate (n - a.length) 1 ++ a
+def «lilproof'bcastShape» (a b : List Int) : List Int :=
   let n := max a.length b.length
-  «lilproof'zipDims» (List.replicate (n - a.length) 1 ++ a) (List.replicate (n - b.length) 1 ++ b)
+  «lilproof'bdims» («lilproof'pad» n a) («lilproof'pad» n b)
+def «lilproof'bcastOk» (a b : List Int) : Bool :=
+  let n := max a.length b.length
+  «lilproof'bok» («lilproof'pad» n a) («lilproof'pad» n b)
+def «lilproof'broadcast» (a b : List Int) : Option (List Int) :=
+  if «lilproof'bcastOk» a b then some («lilproof'bcastShape» a b) else none
 -- `a @ b`: a 1-D operand is a row (or column) whose new axis is dropped again; the
 -- dimensions before the last two broadcast; 0-D operands raise.
-def «lilproof'lastTwo» : List Int → Option (List Int × Int × Int)
-  | [n, k] => some ([], n, k)
-  | x :: rest => («lilproof'lastTwo» rest).map fun (p, n, k) => (x :: p, n, k)
-  | _ => none
+def «lilproof'row» (a : List Int) : List Int := if a.length = 1 then 1 :: a else a
+def «lilproof'col» (b : List Int) : List Int := if b.length = 1 then b ++ [1] else b
+def «lilproof'init2» (l : List Int) : List Int := l.take (l.length - 2)
+def «lilproof'mmShape» (a b : List Int) : List Int :=
+  let a2 := «lilproof'row» a
+  let b2 := «lilproof'col» b
+  «lilproof'bcastShape» («lilproof'init2» a2) («lilproof'init2» b2) ++
+    (if a.length = 1 then [] else [a2.getD (a2.length - 2) 0]) ++
+    (if b.length = 1 then [] else [b2.getD (b2.length - 1) 0])
+def «lilproof'mmOk» (a b : List Int) : Bool :=
+  let a2 := «lilproof'row» a
+  let b2 := «lilproof'col» b
+  decide (a ≠ [] ∧ b ≠ [] ∧ a2.getD (a2.length - 1) 0 = b2.getD (b2.length - 2) 0) &&
+    «lilproof'bcastOk» («lilproof'init2» a2) («lilproof'init2» b2)
 def «lilproof'matmul» (a b : List Int) : Option (List Int) :=
-  if a = [] ∨ b = [] then none else
-  let a2 := if a.length = 1 then 1 :: a else a
-  let b2 := if b.length = 1 then b ++ [1] else b
-  match «lilproof'lastTwo» a2, «lilproof'lastTwo» b2 with
-  | some (pa, n, k), some (pb, k2, m) =>
-    if k = k2 then
-      («lilproof'broadcast» pa pb).map fun batch =>
-        batch ++ (if a.length = 1 then [] else [n]) ++ (if b.length = 1 then [] else [m])
-    else none
-  | _, _ => none
+  if «lilproof'mmOk» a b then some («lilproof'mmShape» a b) else none
 -- `x.reshape(dims)`: a negative entry (at most one) is inferred from the size, which
 -- the other entries' product must divide (and be nonzero); without one the products
 -- must agree.
@@ -746,13 +794,16 @@ def «lilproof'knownProd» : List Int → Int
 def «lilproof'fill» (v : Int) : List Int → List Int
   | [] => []
   | d :: ds => (if d < 0 then v else d) :: «lilproof'fill» v ds
+def «lilproof'rsShape» (shape dims : List Int) : List Int :=
+  if «lilproof'unknowns» dims = 1 then
+    «lilproof'fill» («lilproof'prod» shape / «lilproof'knownProd» dims) dims
+  else dims
+def «lilproof'rsOk» (shape dims : List Int) : Bool :=
+  decide ((«lilproof'unknowns» dims = 0 ∧ «lilproof'knownProd» dims = «lilproof'prod» shape) ∨
+    («lilproof'unknowns» dims = 1 ∧ «lilproof'knownProd» dims ≠ 0 ∧
+      «lilproof'prod» shape % «lilproof'knownProd» dims = 0))
 def «lilproof'reshape» (shape dims : List Int) : Option (List Int) :=
-  let size := «lilproof'prod» shape
-  let k := «lilproof'knownProd» dims
-  if «lilproof'unknowns» dims = 0 then (if k = size then some dims else none)
-  else if «lilproof'unknowns» dims = 1 then
-    (if k ≠ 0 ∧ size % k = 0 then some («lilproof'fill» (size / k) dims) else none)
-  else none
+  if «lilproof'rsOk» shape dims then some («lilproof'rsShape» shape dims) else none
 -- `(a * b) % a` and `(a * b) / a`, for a flattened size divided by its known part.
 theorem «lilproof'mul_emod_self» (a b : Int) : (a * b) % a = 0 := Int.mul_emod_right a b
 grind_pattern «lilproof'mul_emod_self» => (a * b) % a
@@ -760,6 +811,10 @@ theorem «lilproof'mul_ediv_self» (a b : Int) : a ≠ 0 → (a * b) / a = b :=
   fun h => Int.mul_ediv_cancel_left b h
 grind_pattern «lilproof'mul_ediv_self» => (a * b) / a
 """
+
+
+# What `grind` unfolds to decide whether NumPy can make an array.
+_FITS = ("«lilproof'fits»", "«lilproof'inRange»", "«lilproof'prodNZ»")
 
 
 def _shape_lemmas(rank: int = 4) -> str:
@@ -783,32 +838,54 @@ def _shape_lemmas(rank: int = 4) -> str:
                 out.append(f"(if {x} = {y} ∨ {y} = 1 then {x} else {y})")
         return conds, out
 
-    def lemma(name: str, binders: list[str], lhs: str, conds: list[str], out: list[str]) -> str:
-        value = f"some [{', '.join(out)}]"
-        rhs = f"if {' ∧ '.join(conds)} then {value} else none" if conds else value
-        unfold = "«lilproof'broadcast», «lilproof'zipDims»"
-        if "matmul" in name:
-            unfold = f"«lilproof'matmul», «lilproof'lastTwo», {unfold}"
+    def lemma(name: str, binders: list[str], lhs: str, rhs: str, unfold: str) -> str:
         return (
+            f"set_option linter.unusedSimpArgs false in\n"
             f"theorem {name} {' '.join(f'({x} : Int)' for x in binders)} :\n"
             f"    {lhs} = {rhs} := by\n"
-            f"  simp [{unfold}] <;> (repeat' split) <;> simp_all <;> grind\n"
+            f"  simp [{unfold}] <;> (repeat' split) <;> (try simp_all) <;> grind\n"
             f"grind_pattern {name} => {lhs}\n"
         )
 
+    def test(conds: list[str]) -> str:
+        return f"decide ({' ∧ '.join(conds)})" if conds else "true"
+
+    bunfold = "«lilproof'bcastShape», «lilproof'bcastOk», «lilproof'bdims», «lilproof'bok», «lilproof'pad»"
+    munfold = f"«lilproof'mmShape», «lilproof'mmOk», «lilproof'row», «lilproof'col», «lilproof'init2», {bunfold}"
     out = []
     for p, q in itertools.product(range(rank + 1), repeat=2):
         a, b = dims("a", p), dims("b", q)
-        lhs = f"«lilproof'broadcast» [{', '.join(a)}] [{', '.join(b)}]"
-        out.append(lemma(f"«lilproof'broadcast_{p}_{q}»", a + b, lhs, *bcast(a, b)))
+        args = f"[{', '.join(a)}] [{', '.join(b)}]"
+        conds, result = bcast(a, b)
+        shape = f"[{', '.join(result)}]"
+        out.append(
+            lemma(
+                f"«lilproof'bshape_{p}_{q}»", a + b, f"«lilproof'bcastShape» {args}", shape, bunfold
+            )
+        )
+        out.append(
+            lemma(
+                f"«lilproof'bok_{p}_{q}»", a + b, f"«lilproof'bcastOk» {args}", test(conds), bunfold
+            )
+        )
     for p, q in itertools.product(range(1, rank + 1), repeat=2):
         a, b = dims("a", p), dims("b", q)
+        args = f"[{', '.join(a)}] [{', '.join(b)}]"
         a2, b2 = (["1", *a] if p == 1 else a), ([*b, "1"] if q == 1 else b)
         conds, batch = bcast(a2[:-2], b2[:-2])
         result = batch + ([] if p == 1 else [a2[-2]]) + ([] if q == 1 else [b2[-1]])
-        lhs = f"«lilproof'matmul» [{', '.join(a)}] [{', '.join(b)}]"
+        shape = f"[{', '.join(result)}]"
         conds = [f"{a2[-1]} = {b2[-2]}", *conds]
-        out.append(lemma(f"«lilproof'matmul_{p}_{q}»", a + b, lhs, conds, result))
+        out.append(
+            lemma(
+                f"«lilproof'mmshape_{p}_{q}»", a + b, f"«lilproof'mmShape» {args}", shape, munfold
+            )
+        )
+        out.append(
+            lemma(
+                f"«lilproof'mmok_{p}_{q}»", a + b, f"«lilproof'mmOk» {args}", test(conds), munfold
+            )
+        )
     for p in range(2, rank + 1):
         a = dims("a", p)
         name = f"«lilproof'reverse_{p}»"
@@ -1645,7 +1722,7 @@ class _Translator:
                         self.partials[fn.obj] = True  # ZeroDivisionError
                     elif _constrained(callee):
                         self.partials[fn.obj] = True  # pydantic's ValidationError
-                    elif isinstance(callee, types.FunctionType) and callee is not implies:
+                    elif isinstance(callee, types.FunctionType) and callee not in (implies, fits):
                         f = self.function(callee)
                         self.partials[fn.obj] = f.returns == OPT or self.partial(f)
         return self.partials[fn.obj]
@@ -1746,6 +1823,12 @@ class _Translator:
                     value = (self.expect(fn, value, env, typ), typ)
                     return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
                 case ast.AugAssign(target=ast.Name(id=name), op=op, value=value):
+                    if name in env and env[name][1] == ARRAY:
+                        # In place: raises where `a + b` would grow `a`, or for a
+                        # read-only array, and changes every other name for it.
+                        raise self.fail(
+                            fn, s, "an array is not updated in place; write `a = a + b`"
+                        )
                     target = ast.copy_location(ast.Name(name, ast.Load()), s)
                     update = ast.copy_location(ast.BinOp(target, op, value), s)
                     guard = self.ok(fn, update, env) if self.ok_mode else None
@@ -2036,7 +2119,12 @@ class _Translator:
         """`node`, which must have type `typ`. An `int` is accepted as an
         `int | None`: that never raises. The reverse is `as_int`'s job. `[]`
         is a list of any type."""
-        if isinstance(node, ast.List) and not node.elts and isinstance(typ, _ListOf):
+        if (
+            isinstance(node, ast.List)
+            and not node.elts
+            and isinstance(typ, _ListOf)
+            and typ != SHAPE
+        ):
             return f"([] : {typ})"
         if isinstance(node, ast.Tuple) and typ == SHAPE:
             return f"([{', '.join(self.expect(fn, e, env, INT) for e in node.elts)}] : List Int)"
@@ -2200,7 +2288,7 @@ class _Translator:
                     rec = _runtime_type(callee)
                     values = self.field_values(fn, node, rec, args, keywords, env)
                     parts += self.constraints(rec, values.__getitem__)
-                if isinstance(callee, types.FunctionType) and callee is not implies:
+                if isinstance(callee, types.FunctionType) and callee not in (implies, fits):
                     f = self.function(callee)
                     if self.partial(f):
                         self.expr(fn, node, env)  # defines `f` and `«f'ok»`
@@ -2333,7 +2421,12 @@ class _Translator:
         rat = any(t == FRAC for _, t in out)
         for i, n in enumerate(nodes):
             if isinstance(n, ast.List) and not n.elts:
-                near = [t for _, t in out[max(i - 1, 0) : i + 2] if isinstance(t, _ListOf)]
+                # Never a shape: `[]` is a list, which no tuple equals.
+                near = [
+                    t
+                    for _, t in out[max(i - 1, 0) : i + 2]
+                    if isinstance(t, _ListOf) and t != SHAPE
+                ]
                 typ = next((t for t in near if t != LIST), LIST)
                 out[i] = (f"([] : {typ})", typ)
             elif rat and out[i][1] == INT:
@@ -2656,6 +2749,12 @@ class _Translator:
             return (parts[0] if len(parts) == 1 else f"({parts[0]} / {parts[1]})"), FRAC
         if keywords:
             raise self.fail(fn, node, "keyword arguments are only supported when building a record")
+        if callee is fits:
+            # A tuple of ints, or a shape (an int is no shape: Python raises TypeError).
+            if len(args) != 1:
+                raise self.fail(fn, node, "fits takes one shape")
+            self.helpers.update(_FITS)
+            return f"(«lilproof'fits» {self.expect(fn, args[0], env, SHAPE)} = true)", PROP
         if callee is implies:
             if len(args) != 2:
                 raise self.fail(fn, node, "implies takes two arguments")
@@ -2773,7 +2872,6 @@ class _Translator:
     def array_typed(self, fn: _Function, node: ast.expr, env: _Env) -> bool:
         """Whether `node` is an array, judged from its form without translating it
         (translating operands to learn their types would redo each nested `+`)."""
-        np = sys.modules.get("numpy")
         match node:
             case ast.Name(id=name):
                 return name in env and env[name][1] == ARRAY
@@ -2785,8 +2883,8 @@ class _Translator:
                 return True
             case ast.IfExp(body=a, orelse=b):
                 return self.array_typed(fn, a, env) or self.array_typed(fn, b, env)
-            case ast.Call(func=ast.Attribute(value=ast.Name(id=mod), attr=name)) if (
-                mod not in env and fn.obj.__globals__.get(mod) is np
+            case ast.Call(func=ast.Attribute(value=ast.Name(id=mod), attr=name)) if self.is_numpy(
+                fn, node, mod, env
             ):
                 return name in ("zeros", "ones", "matmul", "maximum", "minimum")
             case ast.Call(func=ast.Attribute(value=v, attr="reshape")):
@@ -2794,6 +2892,16 @@ class _Translator:
             case ast.Call(func=ast.Name(id=name)) if name not in env:
                 return self.returns_array(fn.obj.__globals__.get(name))
         return False
+
+    def is_numpy(self, fn: _Function, node: ast.AST, name: str, env: _Env) -> bool:
+        """Whether `name` in `fn` is the NumPy module when this line runs: not a local
+        (assigned anywhere in `fn`, Python reads it as one throughout), and bound so."""
+        if name in env or name in fn.assigned:
+            return False
+        try:
+            return self.resolve(fn, node, name) is sys.modules.get("numpy")
+        except Unsupported:
+            return False
 
     def returns_array(self, callee: object) -> bool:
         """Whether `callee` is a function returning an array. Read from its source
@@ -2814,12 +2922,17 @@ class _Translator:
         np = sys.modules.get("numpy")
         if np is None or not self.arrays(fn):
             return None
+        if sys.maxsize != 2**63 - 1 or int(np.__version__.split(".")[0]) < 2:
+            # The shape rules (64 dimensions, sizes up to 2**63 - 1) are NumPy 2's on 64 bits.
+            raise self.fail(fn, node, "arrays are supported with NumPy 2 on a 64-bit platform")
 
-        def checked(value: str, operands: list[ast.expr], *unfold: str) -> _ArrayOp:
+        def checked(shape: str, ok: str | None, operands: list[ast.expr], *unfold: str) -> _ArrayOp:
+            # A new array: NumPy raises unless `ok` holds and it can make the array.
             # `matmul` and `broadcast` are not unfolded: header lemmas give their
-            # results for each rank up to 4.
-            self.helpers.update(unfold)
-            return _ArrayOp(f"(({value}).getD [])", ARRAY, [f"(({value}).isSome = true)"], operands)
+            # shapes and tests for each rank up to 4.
+            self.helpers.update((*unfold, *_FITS))
+            checks = [f"({ok} = true)"] if ok else []
+            return _ArrayOp(shape, ARRAY, [*checks, f"(«lilproof'fits» {shape} = true)"], operands)
 
         match node:
             case ast.Attribute(value=v, attr=attr) if self.array_typed(fn, v, env):
@@ -2839,23 +2952,25 @@ class _Translator:
             case ast.BinOp(left=l, op=op, right=r) if self.array_typed(fn, node, env):
                 if isinstance(op, ast.MatMult):
                     a, b = (self.expect(fn, n, env, ARRAY) for n in (l, r))
-                    return checked(f"«lilproof'matmul» {a} {b}", [l, r])
+                    return checked(
+                        f"(«lilproof'mmShape» {a} {b})", f"(«lilproof'mmOk» {a} {b})", [l, r]
+                    )
                 if not isinstance(op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
                     raise self.fail(fn, node, "arrays support `+ - * / @`")
                 return self.elementwise(fn, node, l, r, env)
             case ast.Call(func=ast.Attribute(value=ast.Name(id=mod), attr=name), args=args) if (
-                mod not in env and fn.obj.__globals__.get(mod) is np
+                self.is_numpy(fn, node, mod, env)
             ):
                 if node.keywords:
                     raise self.fail(fn, node, f"np.{name} takes no keyword arguments here")
                 if name in ("zeros", "ones") and len(args) == 1:
                     dims = self.dims(fn, args[0], env)
-                    return checked(
-                        f"«lilproof'zeros» {dims}", args, "«lilproof'zeros»", "«lilproof'nonneg»"
-                    )
+                    return checked(dims, None, args)
                 if name == "matmul" and len(args) == 2:
                     a, b = (self.expect(fn, n, env, ARRAY) for n in args)
-                    return checked(f"«lilproof'matmul» {a} {b}", args)
+                    return checked(
+                        f"(«lilproof'mmShape» {a} {b})", f"(«lilproof'mmOk» {a} {b})", args
+                    )
                 if name in ("maximum", "minimum") and len(args) == 2:
                     return self.elementwise(fn, node, *args, env)
                 raise self.fail(
@@ -2871,10 +2986,13 @@ class _Translator:
                     dims = self.dims(fn, args[0], env)
                 else:
                     dims = f"[{', '.join(self.expect(fn, a, env, INT) for a in args)}]"
+                x = self.expect(fn, v, env, ARRAY)
                 return checked(
-                    f"«lilproof'reshape» {self.expect(fn, v, env, ARRAY)} {dims}",
+                    f"(«lilproof'rsShape» {x} {dims})",
+                    f"(«lilproof'rsOk» {x} {dims})",
                     [v, *args],
-                    "«lilproof'reshape»",
+                    "«lilproof'rsShape»",
+                    "«lilproof'rsOk»",
                     "«lilproof'prod»",
                     "«lilproof'unknowns»",
                     "«lilproof'knownProd»",
@@ -2907,10 +3025,14 @@ class _Translator:
                     fn, n, "an array combines with another array or a small int literal"
                 )
         a, b = shapes
+        if a is None and b is None:
+            raise self.fail(fn, node, "needs an array operand")
         if a is None or b is None:
             return _ArrayOp(a or b, ARRAY, [], [l, r])
-        value = f"«lilproof'broadcast» {a} {b}"
-        return _ArrayOp(f"(({value}).getD [])", ARRAY, [f"(({value}).isSome = true)"], [l, r])
+        self.helpers.update(_FITS)
+        shape = f"(«lilproof'bcastShape» {a} {b})"
+        checks = [f"(«lilproof'bcastOk» {a} {b} = true)", f"(«lilproof'fits» {shape} = true)"]
+        return _ArrayOp(shape, ARRAY, checks, [l, r])
 
     def dims(self, fn: _Function, node: ast.expr, env: _Env) -> str:
         """A shape argument (`np.zeros((2, n))`, `x.reshape(s)`) as a Lean `List Int`:
@@ -3104,7 +3226,9 @@ def _theorem(
 
     defs = [*tr.def_names, *sorted(tr.helpers), *lemmas]
     if tactic is None:
-        tactic = f"grind [{', '.join(defs)}]" if defs else "grind"
+        # Whether NumPy can make each array splits on every dimension being 0.
+        grind = "grind (splits := 16)" if "«lilproof'fits»" in tr.helpers else "grind"
+        tactic = f"{grind} [{', '.join(defs)}]" if defs else grind
         # Facts about whole lists often need induction on a list, facts about a
         # recursive function induction following its recursion, and facts about
         # `range(n)` induction on the int `n`.

@@ -343,7 +343,7 @@ def _failure(
         failed = {id(program.declaration_of_line(m.line)) for m in result.errors}
         candidates = [(t, p) for t, p, d in program.lemmas if id(d) in failed]
         for t, params in [*candidates, (theorem, program.params)]:
-            found = _counterexample(params, func, t, arrays="«lilproof'zeros»" in program.source)
+            found = _counterexample(params, func, t, arrays="«lilproof'fits»" in program.source)
             if found is not None:
                 false = t
                 break
