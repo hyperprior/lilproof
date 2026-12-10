@@ -287,6 +287,12 @@ def array_in_place(x: int) -> int:
     return a.ndim
 
 
+def len_shadowed(x: int) -> int:
+    n = len([x])  # noqa: F823 (`len` is local throughout: UnboundLocalError here)
+    len = 1  # noqa: F841
+    return n
+
+
 def fits_of_int(x: int) -> bool:
     return fits(x)
 
@@ -422,6 +428,7 @@ TARGET = None
         (numpy_shadowed, "unsupported expression"),
         (maximum_of_ints, "needs an array operand"),
         (fits_of_int, "expected a tuple"),
+        (len_shadowed, "may be unassigned here"),
         (array_in_place, "not updated in place"),
         (validated_model, "no validators"),
         (aliased_model, "a default or an alias"),

@@ -55,9 +55,11 @@ Start from the closest one to your domain.
   unchanged. `using` lists other `@theorem`s (lemmas) proved first, in order, and then
   available to this proof. Raises `TypeError` at once if any is not marked `@theorem`;
   everything else is reported by `lilproof check`.
-- `fits(shape)`: whether NumPy (2, 64-bit) can make a float64 array of `shape` (at most 64
-  dimensions, each in [0, 2**63 - 1], 8 bytes times the nonzero ones' product at most
-  2**63 - 1). Guard theorems about arrays sized by their parameters with it.
+- `fits(shape)`: whether NumPy's shape rules (NumPy 2, 64-bit) allow a float64 array of
+  `shape`, else ValueError: at most 64 dimensions, each in [0, 2**63 - 1], 8 bytes times the
+  nonzero ones' product at most 2**63 - 1. Guard theorems about arrays sized by their
+  parameters with it. Not whether memory suffices: like a huge Python int, an array too
+  large for the machine raises MemoryError, which no proof accounts for.
 - `check(func, *theorems)`: proves `func`'s registered claims now (all, or the ones given),
   as `lilproof check` does. Raises `ProofError` when a proof fails, `Unsupported` for code
   outside the subset, `LeanNotFound` with no Lean and no record.
@@ -159,8 +161,9 @@ proofs simple. Default proofs handle shapes of up to 4 dimensions; an array para
 unknown rank is split by rank, so guard it (`x.ndim == 2 and fits(x.shape)`). Needs NumPy
 2 on a 64-bit platform.
 
-Trusted, not checked: NumPy's default floating-point error handling. Under
-`np.seterr(all="raise")` an overflow in `@` or `+` raises `FloatingPointError`.
+Trusted, not checked: NumPy's default floating-point error handling (under
+`np.seterr(all="raise")` an overflow in `@` or `+` raises `FloatingPointError`), and enough
+memory (`MemoryError` is not modeled, for arrays or for Python's own ints).
 
 ## Code that can raise
 

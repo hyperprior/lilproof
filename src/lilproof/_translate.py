@@ -798,7 +798,12 @@ def «lilproof'rsShape» (shape dims : List Int) : List Int :=
   if «lilproof'unknowns» dims = 1 then
     «lilproof'fill» («lilproof'prod» shape / «lilproof'knownProd» dims) dims
   else dims
+-- Each entry must be an int64 (ValueError otherwise), even one to infer.
+def «lilproof'int64» : List Int → Bool
+  | [] => true
+  | d :: ds => decide (-«lilproof'maxSize» - 1 ≤ d ∧ d ≤ «lilproof'maxSize») && «lilproof'int64» ds
 def «lilproof'rsOk» (shape dims : List Int) : Bool :=
+  «lilproof'int64» dims &&
   decide ((«lilproof'unknowns» dims = 0 ∧ «lilproof'knownProd» dims = «lilproof'prod» shape) ∨
     («lilproof'unknowns» dims = 1 ∧ «lilproof'knownProd» dims ≠ 0 ∧
       «lilproof'prod» shape % «lilproof'knownProd» dims = 0))
@@ -2737,6 +2742,9 @@ class _Translator:
     ) -> tuple[str, str]:
         if name in env:
             raise self.fail(fn, node, "cannot call a local variable")
+        if name in fn.assigned:
+            # A local throughout `fn` (Python raises UnboundLocalError before it is set).
+            raise self.fail(fn, node, "may be unassigned here")
         callee = self.resolve(fn, node, name)
         if isinstance(callee, type) and isinstance(rec := _runtime_type(callee), _Record):
             return self.construct(fn, node, rec, args, keywords, env)
@@ -2993,6 +3001,7 @@ class _Translator:
                     [v, *args],
                     "«lilproof'rsShape»",
                     "«lilproof'rsOk»",
+                    "«lilproof'int64»",
                     "«lilproof'prod»",
                     "«lilproof'unknowns»",
                     "«lilproof'knownProd»",
@@ -3000,6 +3009,7 @@ class _Translator:
                 )
             case ast.Call(func=ast.Name(id="len"), args=[a], keywords=[]) if (
                 "len" not in env
+                and "len" not in fn.assigned
                 and self.resolve(fn, node, "len") is builtins.len
                 and self.array_typed(fn, a, env)
             ):
@@ -3227,7 +3237,7 @@ def _theorem(
     defs = [*tr.def_names, *sorted(tr.helpers), *lemmas]
     if tactic is None:
         # Whether NumPy can make each array splits on every dimension being 0.
-        grind = "grind (splits := 16)" if "«lilproof'fits»" in tr.helpers else "grind"
+        grind = "grind (splits := 24)" if "«lilproof'fits»" in tr.helpers else "grind"
         tactic = f"{grind} [{', '.join(defs)}]" if defs else grind
         # Facts about whole lists often need induction on a list, facts about a
         # recursive function induction following its recursion, and facts about
