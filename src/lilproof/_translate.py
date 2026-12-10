@@ -1316,12 +1316,16 @@ def _str_literal(fn: _Function, node: ast.AST, s: str) -> str:
 
 
 def _lean_str(where: object, s: str) -> str:
-    """`s` as a Lean `List Char`: printable ASCII as `'c'`, the rest by code point."""
+    """`s` as a Lean `List Char`: printable ASCII as `'c'`, the rest by code point,
+    as `Char.ofNat (nat_lit n)`: the term a Lean char literal elaborates to. With
+    `Char.ofNat n` instead, `grind` refutes `Char.ofNat n = 'c'` for the same char
+    when the char is in a `let` in scope, and the kernel rejects that proof."""
     chars = []
     for c in s:
         if 0xD800 <= ord(c) <= 0xDFFF:
             raise Unsupported(f"{where}: a lone surrogate is not a Lean `Char`")
-        chars.append(f"'{c}'" if " " <= c <= "~" and c not in "'\\" else f"(Char.ofNat {ord(c)})")
+        printable = " " <= c <= "~" and c not in "'\\"
+        chars.append(f"'{c}'" if printable else f"(Char.ofNat (nat_lit {ord(c)}))")
     return f"([{', '.join(chars)}] : List Char)"
 
 
@@ -1400,6 +1404,37 @@ def _guard(ok: str | None, term: str) -> str:
     return term if ok is None else f"(decide {ok} && {term})"
 
 
+def _eager(node: ast.expr) -> Iterator[ast.expr]:
+    """`node` and the subexpressions Python always evaluates with it, innermost
+    first: not those under a condition (`if`/`else`, `and`/`or`, a chained
+    comparison's later operands) or in a comprehension's body (its first
+    iterable is evaluated outside it) or a lambda."""
+    match node:
+        case ast.IfExp(test=test):
+            children: list[ast.AST] = [test]
+        case ast.BoolOp(values=[first, *_]):
+            children = [first]
+        case ast.Compare(left=left, comparators=[first, *_]):
+            children = [left, first]
+        case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
+            children = [node.generators[0].iter]
+        case ast.Lambda():
+            children = []
+        case _:
+            children = list(ast.iter_child_nodes(node))
+    for child in children:
+        if isinstance(child, ast.keyword):
+            child = child.value
+        if isinstance(child, ast.expr):
+            yield from _eager(child)
+    yield node
+
+
+def _after(haves: str, term: str) -> str:
+    """`term` with the `have`s of `_Translator.hoist` before it."""
+    return f"({haves} {term})" if haves else term
+
+
 def _mapped(var: str, code: str, source: str) -> str:
     """`[code for var in source]`: `source` itself when `code` is just `var` (an
     identity map hides from `grind` that the list's members are `source`'s)."""
@@ -1441,6 +1476,7 @@ class _Translator:
         self.ok_mode = False
         self.helpers: set[str] = set()  # header defs the generated code uses
         self.conditions = 0  # how many `ok` conditions have been produced
+        self.hoisted: dict[ast.expr, tuple[str, str]] = {}  # recursive calls bound by `hoist`
         self.defining: set[types.FunctionType] = set()  # functions `define` is emitting
         self.recursed: set[types.FunctionType] = set()  # of those, the ones calling themselves
         self.recursive: list[str] = []  # Lean names of recursive defs, for the default proof
@@ -1738,12 +1774,52 @@ class _Translator:
 
     def let(self, name: str, code: str, typ: str) -> tuple[str, tuple[str, str]]:
         """A `let` binding `code` once, and what later uses of `name` refer to."""
-        var = self.fresh(name)
+        var, kw = self.fresh(name), self.binder(code)
         if typ == INT:
-            return f"let {var} := {code};", (var, INT)
+            return f"{kw} {var} := {code};", (var, INT)
         if typ == PROP:
-            return f"let {var} : Bool := decide {code};", (f"({var} = true)", PROP)
-        return f"let {var} : {_lean_type(typ)} := {code};", (var, typ)  # list, optional, record...
+            return f"{kw} {var} : Bool := decide {code};", (f"({var} = true)", PROP)
+        return f"{kw} {var} : {_lean_type(typ)} := {code};", (var, typ)  # list, optional, record...
+
+    def binder(self, code: str) -> str:
+        """`let`, or `have` if `code` calls the function being defined (one
+        `hoist` could not bind first: under a condition, or in a loop's fold).
+
+        Inside its own definition a recursive call's value is unknown anyway; a
+        `let` would show it to the proofs in scope (loop invariants), and Lean's
+        well-founded recursion then fails on the calls inside those proofs (#42)."""
+        name = self.parsed[self.stack[-1]].name
+        calls = [f"({lean_name(n)} " for n in (name, name + "'ok")]
+        return "have" if any(c in code for c in calls) else "let"
+
+    @contextlib.contextmanager
+    def hoist(self, fn: _Function, value: ast.expr, env: _Env) -> Iterator[str]:
+        """`have`s binding each call `fn` makes to itself that Python evaluates
+        whenever it evaluates `value` (see `_eager`); while open, those calls
+        translate to their locals. So a `let` of the rest of `value` shows proofs
+        in scope what it does with the results, but not the calls (see `binder`)."""
+        haves, calls = [], []
+        try:
+            for node in _eager(value):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                    continue
+                if node.func.id in env:
+                    continue
+                try:
+                    callee = self.resolve(fn, node, node.func.id)
+                except Unsupported:
+                    continue
+                if inspect.unwrap(callee) is not fn.obj:
+                    continue
+                code, typ = self.expr(fn, node, env)
+                var = self.fresh("call")
+                haves.append(f"have {var} : {_lean_type(typ)} := {_as_value(code, typ)};")
+                self.hoisted[node] = _from_value(var, typ)
+                calls.append(node)
+            yield " ".join(haves)
+        finally:
+            for node in calls:
+                del self.hoisted[node]
 
     def block(
         self,
@@ -1794,29 +1870,32 @@ class _Translator:
                     no = self.block(fn, orelse + rest, env, wrap, end)
                     return _guard(guard, f"(if {cond} then {yes} else {no})")
                 case ast.Assign(targets=[ast.Name(id=name)], value=value):
-                    guard = self.ok(fn, value, env) if self.ok_mode else None
-                    value = self.expr(fn, value, env)
-                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    with self.hoist(fn, value, env) as haves:
+                        guard = self.ok(fn, value, env) if self.ok_mode else None
+                        value = self.expr(fn, value, env)
+                        term = _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    return _after(haves, term)
                 case ast.Assign(targets=[ast.Tuple(elts=targets)], value=value) if all(
                     isinstance(t, ast.Name) for t in targets
                 ):
                     # `a, b = ...`: the whole value first, then each name.
-                    guard = self.ok(fn, value, env) if self.ok_mode else None
-                    code, typ = self.expr(fn, value, env)
-                    if not isinstance(typ, _TupleOf) or len(typ.items) != len(targets):
-                        raise self.fail(
-                            fn,
-                            s,
-                            f"can unpack only a tuple of {len(targets)}, not {_a(typ)}",
-                        )
-                    decl, (whole, _) = self.let("tuple", code, typ)
-                    decls, inner = [decl], dict(env)
-                    for i, (t, item) in enumerate(zip(targets, typ.items)):
-                        part = _from_value(_project(whole, i, len(targets)), item)[0]
-                        decl, inner[t.id] = self.let(t.id, part, item)
-                        decls.append(decl)
-                    body = self.block(fn, rest, inner, wrap, end)
-                    return _guard(guard, f"({' '.join(decls)} {body})")
+                    with self.hoist(fn, value, env) as haves:
+                        guard = self.ok(fn, value, env) if self.ok_mode else None
+                        code, typ = self.expr(fn, value, env)
+                        if not isinstance(typ, _TupleOf) or len(typ.items) != len(targets):
+                            raise self.fail(
+                                fn,
+                                s,
+                                f"can unpack only a tuple of {len(targets)}, not {_a(typ)}",
+                            )
+                        decl, (whole, _) = self.let("tuple", code, typ)
+                        decls, inner = [decl], dict(env)
+                        for i, (t, item) in enumerate(zip(targets, typ.items)):
+                            part = _from_value(_project(whole, i, len(targets)), item)[0]
+                            decl, inner[t.id] = self.let(t.id, part, item)
+                            decls.append(decl)
+                        body = self.block(fn, rest, inner, wrap, end)
+                    return _after(haves, _guard(guard, f"({' '.join(decls)} {body})"))
                 case ast.AnnAssign(target=ast.Name(id=name), annotation=ann, value=value) if (
                     value is not None
                 ):
@@ -1824,9 +1903,11 @@ class _Translator:
                     if typ is None:
                         raise self.fail(fn, s, "unsupported type for a local")
                     self.declare(typ)
-                    guard = self.ok(fn, value, env) if self.ok_mode else None
-                    value = (self.expect(fn, value, env, typ), typ)
-                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    with self.hoist(fn, value, env) as haves:
+                        guard = self.ok(fn, value, env) if self.ok_mode else None
+                        value = (self.expect(fn, value, env, typ), typ)
+                        term = _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    return _after(haves, term)
                 case ast.AugAssign(target=ast.Name(id=name), op=op, value=value):
                     if name in env and env[name][1] == ARRAY:
                         # In place: raises where `a + b` would grow `a`, or for a
@@ -1836,9 +1917,11 @@ class _Translator:
                         )
                     target = ast.copy_location(ast.Name(name, ast.Load()), s)
                     update = ast.copy_location(ast.BinOp(target, op, value), s)
-                    guard = self.ok(fn, update, env) if self.ok_mode else None
-                    value = self.expr(fn, update, env)
-                    return _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    with self.hoist(fn, update, env) as haves:
+                        guard = self.ok(fn, update, env) if self.ok_mode else None
+                        value = self.expr(fn, update, env)
+                        term = _guard(guard, self.bind(fn, name, value, env, rest, wrap, end))
+                    return _after(haves, term)
                 case ast.Pass():
                     pass
                 case ast.For(target=ast.Name(id=name), iter=it, body=body, orelse=[]):
@@ -1929,17 +2012,23 @@ class _Translator:
             whole = f"{s}.1" if ok else f"{s}.val" if subtype else s
             lets = unpack(whole, inner)
             inner[name] = (x, elem)
+
+            def pack(after: _Env) -> str:
+                """The new state. Its invariant's proof sits inside the body's
+                bindings, so it sees them as locals, not as terms in its goal."""
+                value = repack(after)
+                if ok or not subtype:
+                    return value
+                return f"⟨{value}, by have := {s}.property; {self.unfolding(fn, body)}⟩"
+
             with self.mode(ok=False):
-                value = self.block(fn, body, inner, str, repack)
+                value = self.block(fn, body, inner, str, pack)
             if ok:
                 body_ok = self.block(fn, body, inner, str, lambda _: "true")
                 value = f"({value}, {s}.2 && {body_ok})"
                 typ = f"({state_type}) × Bool"
-            elif subtype:
-                value = f"⟨{value}, by have := {s}.property; {self.unfolding(fn, body)}⟩"
-                typ = subtype
             else:
-                typ = state_type
+                typ = subtype or state_type
             return f"(fun ({s} : {typ}) ({x} : {_lean_type(elem)}) => {lets} {value})"
 
         def iterations_ok() -> str | None:
@@ -1965,8 +2054,10 @@ class _Translator:
         fold = self.fresh("loop")
         lets = unpack(f"{fold}.val" if subtype else fold, after)
         start = f"⟨{init}, by {self.unfolding(fn, body)}⟩" if subtype else init
+        step_fn = step(False)
         term = (
-            f"(let {fold} : {subtype or state_type} := List.foldl {step(False)} {start} {items}; "
+            f"({self.binder(step_fn)} {fold} : {subtype or state_type} := "
+            f"List.foldl {step_fn} {start} {items}; "
         )
         term += f"{lets} "
         term += f"{self.block(fn, rest, after, wrap, end)})"
@@ -2168,7 +2259,7 @@ class _Translator:
                     a, b = (self.number(fn, n, env, rat=True) for n in (l, r))
                     return f"({a} {_ARITH[type(op)]} {b})"
                 case ast.BinOp(left=l, op=ast.Pow(), right=ast.Constant(value=int() as k)):
-                    return f"({self.number(fn, l, env, rat=True)} ^ {k})"
+                    return f"({self.number(fn, l, env, rat=True)} ^ ({k} : Nat))"
                 case ast.UnaryOp(op=ast.USub(), operand=a):
                     return f"(-{self.number(fn, a, env, rat=True)})"
         if actual == OPT:
@@ -2522,6 +2613,8 @@ class _Translator:
         )
 
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
+        if node in self.hoisted:
+            return self.hoisted[node]
         if (op := self.array_op(fn, node, env)) is not None:
             return op.code, op.typ
         match node:
@@ -2558,7 +2651,7 @@ class _Translator:
                 not isinstance(k, bool) and k >= 0
             ):
                 typ = self.numeric(fn, [l], env)
-                return f"({self.number(fn, l, env, rat=typ == FRAC)} ^ {k})", typ
+                return f"({self.number(fn, l, env, rat=typ == FRAC)} ^ ({k} : Nat))", typ
             case ast.BinOp(op=ast.Pow()):
                 raise self.fail(fn, node, "the exponent must be a non-negative integer literal")
             case ast.BinOp(left=l, op=ast.Div() | ast.FloorDiv() | ast.Mod() as op, right=r) if (
