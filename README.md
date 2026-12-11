@@ -199,7 +199,9 @@ def positives_minus_count(xs: list[int]) -> int:
 ```
 
 The invariant may mention the locals the loop changes and anything bound before the loop,
-must not raise, and must hold before the first iteration too. (pytest rewrites `assert` in
+must not raise, and must hold before the first iteration too. In a recursive function it
+must hold whatever the function's calls to itself return: its proof is part of the
+function's definition, so it knows nothing about them. (pytest rewrites `assert` in
 test modules, so a function with an invariant cannot live in one.) Comprehensions and
 `sum`/`all`/`any` over them often need no invariant.
 

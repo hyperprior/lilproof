@@ -189,7 +189,8 @@ Guard exactly the inputs the code cannot handle: `b == 0 or total(a, b) <= a`.
   it follows from as its own `@theorem` and pass it with `using=` (induction often needs a
   stronger statement than the claim: prove `sum(xs) <= len(xs) * max(xs)` before a claim
   about a mean); for loops, state an invariant with an `assert` as the last statement of the
-  loop body (lilproof proves it and uses it after the loop); pass `tactic=` with Lean
+  loop body (lilproof proves it and uses it after the loop; in a recursive function it must
+  hold whatever the function's calls to itself return); pass `tactic=` with Lean
   tactics. The error lists Lean's messages, each mapped to the Python function it is about,
   then the generated Lean. A lemma Lean rejects is searched for a counterexample too, and
   reported as false when sampling finds one.

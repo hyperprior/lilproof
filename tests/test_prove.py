@@ -823,6 +823,10 @@ def test_loop_invariants():
         prove(loops.positives_minus_count_is_non_negative)(loops.positives_minus_count),
         loops.positives_minus_count_is_non_negative,
     )
+    check(
+        prove(loops.squares_of_calls_are_non_negative)(loops.squares_of_calls),
+        loops.squares_of_calls_are_non_negative,
+    )
     with pytest.raises(ProofError, match="raises AssertionError"):
         check(
             prove(loops.running_total_is_non_negative)(loops.running_total),

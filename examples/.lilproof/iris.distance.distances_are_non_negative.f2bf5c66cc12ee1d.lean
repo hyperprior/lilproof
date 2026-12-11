@@ -13,7 +13,7 @@ namespace LilProof
 deriving DecidableEq, Inhabited
 
 def «distance» («a» : «Point») («b» : «Point») : Rat :=
-  ((((((«Point».«sepal_length» «a») - («Point».«sepal_length» «b»)) ^ 2) + (((«Point».«sepal_width» «a») - («Point».«sepal_width» «b»)) ^ 2)) + (((«Point».«petal_length» «a») - («Point».«petal_length» «b»)) ^ 2)) + (((«Point».«petal_width» «a») - («Point».«petal_width» «b»)) ^ 2))
+  ((((((«Point».«sepal_length» «a») - («Point».«sepal_length» «b»)) ^ (2 : Nat)) + (((«Point».«sepal_width» «a») - («Point».«sepal_width» «b»)) ^ (2 : Nat))) + (((«Point».«petal_length» «a») - («Point».«petal_length» «b»)) ^ (2 : Nat))) + (((«Point».«petal_width» «a») - («Point».«petal_width» «b»)) ^ (2 : Nat)))
 
 theorem «distances_are_non_negative» : ∀ («a» : «Point») («b» : «Point»), ((«distance» «a» «b») ≥ (0 : Rat)) := by
   intro «a» «b»

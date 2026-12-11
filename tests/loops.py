@@ -33,6 +33,24 @@ def running_total_is_non_negative(xs: list[int]) -> bool:
     return running_total(xs) >= 0
 
 
+def squares_of_calls(xs: list[int], ys: list[int]) -> int:
+    """Invariants next to recursive calls (#42): one call bounds a slice passed
+    to another, and one sits in the loop whose invariant holds whatever it returns."""
+    if len(xs) == 0:
+        return len(ys)
+    first = squares_of_calls(xs[1:], ys[: squares_of_calls(xs[1:], ys)])
+    total = first * first
+    for y in ys:
+        total += squares_of_calls(xs[1:], ys[:y]) ** 2
+        assert total >= 0
+    return total
+
+
+@theorem
+def squares_of_calls_are_non_negative(xs: list[int], ys: list[int]) -> bool:
+    return squares_of_calls(xs, ys) >= 0
+
+
 def raising_invariant(x: int) -> int:
     total = x
     for i in range(3):
