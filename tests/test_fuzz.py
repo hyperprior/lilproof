@@ -464,7 +464,7 @@ class Generator:
                         lines.append(f"for v in {self.iterable(names, 1)}:")
                         body = self.assignments([*names, "v"], names)
                     # An invariant: proved when the function is, also next to a
-                    # recursive call (#42). Seed 27 trips a slow elaboration (#55).
+                    # recursive call (#42, #55).
                     if r.random() < 0.25:
                         n = r.choice(names)
                         body.append(f"assert {n} * {n} >= 0")

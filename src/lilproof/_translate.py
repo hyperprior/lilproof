@@ -513,6 +513,13 @@ grind_pattern «lilproof'some_getD» => x.getD 0
 theorem «lilproof'invariant» {{α : Type}} {{p : α → Prop}} (x : Subtype p) : p x.val :=
   x.property
 grind_pattern «lilproof'invariant» => x.val
+-- A loop's result is `x.val` behind a function rather than a projection: Lean's
+-- unfolding equation for a recursive def compares two copies of its body that differ
+-- in how proofs were abstracted, and a projection would first evaluate the fold (#55).
+def «lilproof'result» {{α : Type}} {{p : α → Prop}} (x : Subtype p) : α := x.val
+theorem «lilproof'result_val» {{α : Type}} {{p : α → Prop}} (x : Subtype p) :
+    «lilproof'result» x = x.val := rfl
+grind_pattern «lilproof'result_val» => «lilproof'result» x
 -- A `Fraction` is a `Rat`; ints mixed in are cast. `grind`'s int and rational
 -- arithmetic are separate, so these relate an int's order and equalities to its
 -- cast's (against another cast or a numeral), and `Rat.floor` (`//`).
@@ -2052,7 +2059,7 @@ class _Translator:
         after = {k: v for k, v in env.items() if k not in changed and k != name}
         ok_iterations = iterations_ok() if self.ok_mode else None
         fold = self.fresh("loop")
-        lets = unpack(f"{fold}.val" if subtype else fold, after)
+        lets = unpack(f"(«lilproof'result» {fold})" if subtype else fold, after)
         start = f"⟨{init}, by {self.unfolding(fn, body)}⟩" if subtype else init
         step_fn = step(False)
         term = (

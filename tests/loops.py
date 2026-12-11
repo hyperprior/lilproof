@@ -1,6 +1,8 @@
 """Functions with loop invariants (`assert`). They live outside the test modules:
 pytest rewrites `assert` there, so the compiled code would not match the source."""
 
+import numpy as np
+
 from lilproof import theorem
 
 
@@ -49,6 +51,27 @@ def squares_of_calls(xs: list[int], ys: list[int]) -> int:
 @theorem
 def squares_of_calls_are_non_negative(xs: list[int], ys: list[int]) -> bool:
     return squares_of_calls(xs, ys) >= 0
+
+
+def matmul_columns(n: int, m: int, total: int, xs: list[int]) -> int:
+    """An invariant loop after a recursive call, over a range from NumPy's shapes:
+    Lean once evaluated that range while checking the recursion (#55)."""
+    if len(xs) == 0:
+        return 0
+    rest = matmul_columns(n, m, total, xs[1:])
+    count = 0
+    for i in range((np.zeros((n % 4 + 1, m % 4 + 1)) @ np.zeros((m % 4 + 1, 2))).shape[-1] % 7):
+        count += 1
+        total -= rest
+        assert count >= 0
+    return count
+
+
+@theorem
+def matmul_columns_is_defined(n: int, m: int, total: int, xs: list[int]) -> bool:
+    # What is under test is that Lean accepts the definitions; facts about loops over
+    # NumPy shapes are beyond the default proof (the right side is never evaluated).
+    return len(xs) >= 0 or matmul_columns(n, m, total, xs) >= 0
 
 
 def raising_invariant(x: int) -> int:

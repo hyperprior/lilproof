@@ -827,6 +827,10 @@ def test_loop_invariants():
         prove(loops.squares_of_calls_are_non_negative)(loops.squares_of_calls),
         loops.squares_of_calls_are_non_negative,
     )
+    check(
+        prove(loops.matmul_columns_is_defined)(loops.matmul_columns),
+        loops.matmul_columns_is_defined,
+    )
     with pytest.raises(ProofError, match="raises AssertionError"):
         check(
             prove(loops.running_total_is_non_negative)(loops.running_total),
