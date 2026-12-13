@@ -1,6 +1,7 @@
 """Python outside the translatable subset is rejected, never translated loosely."""
 
 import functools
+import runpy
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final, Literal, NamedTuple
@@ -561,3 +562,68 @@ def test_final_constant_is_its_value_and_must_not_change(monkeypatch):
     monkeypatch.setitem(globals(), "SCALE", 4)
     with pytest.raises(Unsupported, match="reassigned"):
         to_lean(scaled, one_arg)
+
+
+async def coroutine(x: int) -> bool:
+    return x > 0
+
+
+def generator(x: int) -> bool:
+    yield x > 0
+
+
+@pytest.mark.parametrize("func", [coroutine, generator])
+def test_theorem_rejects_async_and_generator_functions(func):
+    with pytest.raises(TypeError, match="coroutine or generator"):
+        theorem(func)
+
+
+def test_theorem_must_reach_the_target():
+    @theorem
+    def non_negative_square(x: int) -> bool:
+        return x * x >= 0
+
+    with pytest.raises(Unsupported, match="the theorem never calls unmarked"):
+        to_lean(unmarked, non_negative_square)
+
+
+@pytest.mark.parametrize(
+    ("expression", "reason"),
+    [
+        ("[x, True]", "a list's items"),
+        ("[[i] for i in range(x)]", r"a list of list\[int\]s"),
+        ("(range(x), x)", "a tuple's items"),
+        ("(x, x)[:1]", "only a list or a str can be sliced"),
+        ("[x, x][::-1]", "slices with a step"),
+        ("x if x > 0 else False", "expected an int"),
+        ("''.join([x])", "join needs strs"),
+        ("(x,).count(x)", "only a list's"),
+        ("x()", "cannot call a local"),
+        ("Fraction('1')", "built from ints and Fractions"),
+        ("sum([x], Fraction(0))", "the start must be"),
+        ("sum(['1'])", "expected ints or Fractions"),
+        ("len(i for i in range(x))", "a generator has no len"),
+        ("len(x)", "only a list, a range or a generator"),
+        ("any([True])", "needs a comprehension"),
+        ("min()", "needs an iterable"),
+        ("abs(x, x)", "abs takes one argument"),
+        ("fits((x,), (x,))", "fits takes one shape"),
+        ("implies(x > 0)", "implies takes two arguments"),
+        ("round(x)", "not a function lilproof can translate"),
+        ("helper(x, x)", "helper takes 1 arguments"),
+    ],
+)
+def test_rejects_unsupported_expressions(expression, reason, tmp_path):
+    # Give each expression a real file so the diagnostic can point to the offending line.
+    path = tmp_path / "invalid.py"
+    path.write_text(
+        "from fractions import Fraction\n"
+        "from lilproof import fits, implies, theorem\n"
+        "def helper(x: int) -> int: return x\n"
+        "@theorem\ndef claim(x: int) -> bool: return target(x) == 0\n"
+        f"def target(x: int) -> int:\n    return {expression}\n"
+    )
+    namespace = runpy.run_path(str(path))
+    with pytest.raises(Unsupported, match=reason) as exc:
+        to_lean(namespace["target"], namespace["claim"])
+    assert f"{path}:7" in str(exc.value)
