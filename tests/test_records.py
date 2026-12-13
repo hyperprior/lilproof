@@ -57,6 +57,32 @@ def test_prove_does_no_proof_work_at_runtime(records, monkeypatch):
     assert not list(records.iterdir())
 
 
+def test_check_requires_the_requested_theorem_to_be_registered():
+    prove(clamp_bounds)(clamp)
+    with pytest.raises(ValueError, match="no @prove registered for clamp"):
+        check(clamp, clamp_at_most_hi)
+
+
+def test_no_record_if_lean_omits_the_axiom_report(records, monkeypatch):
+    result = lilproof._lean.Result(0, "no report", (), None, "test")
+    monkeypatch.setattr(lilproof._lean, "run", lambda *args: result)
+    with pytest.raises(ProofError, match=r"Lean failed \(exit 0\)\nno report"):
+        check(prove(clamp_bounds)(clamp))
+    assert not list(records.iterdir())
+
+
+@needs_lean
+def test_a_proof_can_succeed_when_its_record_cannot_be_written(records, monkeypatch):
+    path = records / "file"
+    path.write_text("keep")
+    monkeypatch.setenv("LILPROOF_DIR", str(path))
+    check(prove(clamp_bounds)(clamp))
+    assert path.read_text() == "keep"
+    no_lean(monkeypatch)
+    with pytest.raises(LeanNotFound, match="no recorded proof"):
+        check(clamp)
+
+
 @needs_lean
 def test_record_notes_the_lean_version_and_is_reused_without_lean(records, monkeypatch):
     check(prove(clamp_bounds)(clamp))

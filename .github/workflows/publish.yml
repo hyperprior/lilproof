@@ -35,6 +35,9 @@ jobs:
           fi
 
   ci: # lint and the tests on every supported Python
+    permissions:
+      contents: read
+      code-quality: write # let the test job upload main's coverage baseline
     uses: ./.github/workflows/ci.yml
 
   publish:

@@ -84,6 +84,17 @@ def test_check_refuses_two_files_with_one_module_name(tmp_path):
     assert "rename one of them" in result.stderr
 
 
+def test_check_imports_package_modules_by_their_dotted_names(tmp_path):
+    package = tmp_path / "checked_package"
+    package.mkdir()
+    (package / "__init__.py").write_text("import lilproof\n")
+    (package / "helpers.py").write_text("def helper(): return 1\n")
+    (package / "claims.py").write_text("import lilproof\nfrom .helpers import helper\n")
+    result = lilproof("check", str(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    assert "lilproof: 0 proved, 0 failed" in result.stderr
+
+
 def test_frozen_and_prune_are_exclusive():
     result = lilproof("check", "--frozen", "--prune")
     assert result.exit_code == 2

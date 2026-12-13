@@ -57,9 +57,27 @@ specific `lean` binary instead.
 - `tests/test_records.py`: the `.lilproof/` record format and modes.
 - `tests/test_examples.py`: every example, against its committed records.
 - `tests/test_cli.py`: the `lilproof` command; the guide's example must prove.
+- `tests/test_lean.py`: Lean discovery, the compiled module cache and proof acceptance.
 - `tests/test_fuzz.py`: generates 100 random functions from the supported subset, runs them
   in Python, and has Lean compute the same results. CI uses seed 0; after touching the
   translator, try others: `LILPROOF_FUZZ_SEED=7 pytest -q tests/test_fuzz.py`.
+
+CI measures line coverage of both packages on Python 3.13, including subprocesses
+that run the CLI and examples. To reproduce the GitHub Code Quality report, install
+the pinned Lean release and run these commands from the repository root.
+
+```sh
+uv run coverage erase
+uv run coverage run -m pytest -q
+uv run coverage combine
+uv run coverage report --show-missing
+uv run coverage xml
+```
+
+The required test job uploads `coverage.xml` on same-repository pull requests
+and pushes to `main`. GitHub's ruleset requires at least 95% line coverage.
+Forks can still generate the report locally. GitHub runs its Code Quality analysis
+separately.
 
 ## Changing the translator
 
@@ -72,7 +90,7 @@ comes with:
    generator (`tests/test_fuzz.py`), so Python and Lean are checked against each other;
 2. rejection tests for its unsupported neighbours (`tests/test_translate.py`);
 3. if it can raise, its condition in `_Translator.ok` and `_Translator.partial`;
-4. a row in the README's "What translates" table and in `src/lilproof/guide.md`;
+4. a row in the README's "What translates" table and in `cli/src/lilproof_cli/guide.md`;
 5. an example when it opens a new use case (`examples/`, listed in its `README.md`).
 
 Changing the generated Lean (including the header in `_translate.py`) changes every record's

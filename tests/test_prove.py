@@ -1081,3 +1081,59 @@ def test_helpers_and_nested_functions():
 
     check(sign_magnitude)
     assert sign_magnitude(-5) == 5
+
+
+def test_counterexample_before_the_target_is_bound():
+    @theorem
+    def bounded(a: int, b: int, c: int, d: int) -> bool:
+        return add_four(a, b, c, d) < 0
+
+    # During decoration the theorem's closure still has an empty cell.
+    def check_now(func):
+        check(prove(bounded)(func))
+        return func
+
+    with pytest.raises(ProofError) as error:
+
+        @check_now
+        def add_four(a: int, b: int, c: int, d: int) -> int:
+            return a + b + c + d
+
+    assert sum(error.value.counterexample.values()) >= 0
+
+
+def test_counterexample_preserves_tuple_and_shape_types():
+    def first(pair: tuple[int]) -> int:
+        return pair[0]
+
+    @theorem
+    def fits_shape(pair: tuple[int], shape: tuple[int, ...]) -> bool:
+        return 0 <= first(pair) < len(shape)
+
+    with pytest.raises(ProofError) as error:
+        check(prove(fits_shape)(first))
+    assert error.value.counterexample == {"pair": (0,), "shape": ()}
+
+
+class Price(BaseModel):
+    """A strict fractional bound outside the ordinary counterexample probes."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+    value: Fraction = Field(gt=Fraction(101, 2), strict=True)
+
+
+def discounted(p: Price) -> Fraction:
+    return p.value / 2
+
+
+@theorem
+def cheap(p: Price) -> bool:
+    return discounted(p) < 25
+
+
+def test_counterexample_uses_model_boundaries():
+    with pytest.raises(ProofError) as error:
+        check(prove(cheap)(discounted))
+    p = error.value.counterexample["p"]
+    assert isinstance(p, Price)
+    assert not cheap(p)

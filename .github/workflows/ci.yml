@@ -18,6 +18,9 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      code-quality: write # actions/upload-code-coverage
     strategy:
       fail-fast: false
       matrix:
@@ -40,4 +43,23 @@ jobs:
               | sh -s -- -y --no-modify-path --default-toolchain none
           fi
           ~/.elan/bin/elan toolchain install "$(cat lean-toolchain)"
-      - run: uv run pytest -q
+      - if: matrix.python != '3.13'
+        run: uv run pytest -q
+      # One report per commit, from a required test job with Lean installed.
+      - name: Test with coverage
+        if: matrix.python == '3.13'
+        run: |
+          uv run coverage run -m pytest -q
+          uv run coverage combine
+          uv run coverage report --show-missing
+          uv run coverage xml
+      - name: Upload line coverage to GitHub Code Quality
+        if: >-
+          matrix.python == '3.13' &&
+          ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        uses: actions/upload-code-coverage@v1
+        with:
+          file: coverage.xml
+          language: Python
+          label: lilproof/pytest
