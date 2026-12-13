@@ -155,11 +155,12 @@ Not supported: reading or comparing elements, `np.sum` and other functions, keyw
 arguments (`dtype=`), integer dtypes (they overflow silently, or raise for a large int),
 updating an array in place (`a += b`).
 
-Every array an operation makes must be one NumPy can make, else `ValueError`: guard a
-theorem with `fits(...)` for each array its sizes reach, as above; positive sizes keep the
-proofs simple. Default proofs handle shapes of up to 4 dimensions; an array parameter of
-unknown rank is split by rank, so guard it (`x.ndim == 2 and fits(x.shape)`). Needs NumPy
-2 on a 64-bit platform.
+NumPy raises `ValueError` for an array that is too large. Guard a theorem with `fits(...)`
+for each array it makes. For matrices the default proof can also derive `fits` when both
+dimensions are between 0 and `2**30 - 1`. A loop over `range(x.shape[-1])` can use a
+trailing `assert` to prove an invariant without evaluating the range. Default proofs
+handle shapes of up to 4 dimensions. An array parameter of unknown rank is split by rank,
+so guard it (`x.ndim == 2 and fits(x.shape)`). Needs NumPy 2 on a 64-bit platform.
 
 Trusted, not checked: NumPy's default floating-point error handling (under
 `np.seterr(all="raise")` an overflow in `@` or `+` raises `FloatingPointError`), and enough
