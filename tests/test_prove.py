@@ -697,6 +697,52 @@ def test_lemmas_share_helpers_and_may_be_called():
     check(prove(bump_twice_adds_two, using=[bump_twice_is_monotone])(bumped), bump_twice_adds_two)
 
 
+class Quote(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    size: Literal[11, 12]
+    price: Fraction = Field(gt=Fraction(101, 2))
+    symbol: str = Field(min_length=4)
+
+
+def quote_amount(q: Quote) -> Fraction:
+    return q.size * q.price
+
+
+@theorem
+def quote_is_cheap(q: Quote) -> bool:
+    return quote_amount(q) < 500
+
+
+class Receipt(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True)
+    items: list[Quote] = Field(min_length=5)
+    labels: list[str] = Field(min_length=5)
+
+
+def receipt_size(r: Receipt) -> int:
+    return len(r.items) + len(r.labels)
+
+
+@theorem
+def receipt_is_short(r: Receipt) -> bool:
+    return receipt_size(r) < 10
+
+
+@pytest.mark.parametrize(
+    ("func", "claim", "model"),
+    [(quote_amount, quote_is_cheap, Quote), (receipt_size, receipt_is_short, Receipt)],
+)
+def test_counterexamples_try_constrained_fields_together(func, claim, model):
+    # All valid inputs refute these claims. Independently sampling fields
+    # can miss every valid combination, even for a single Quote (#60).
+    with pytest.raises(ProofError) as error:
+        check(prove(claim)(func))
+    found = error.value.counterexample
+    assert found is not None
+    assert isinstance(next(iter(found.values())), model)
+    assert claim(**found) is False
+
+
 class Reading(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True)
     value: int = Field(ge=0, le=100)

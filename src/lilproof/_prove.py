@@ -403,7 +403,14 @@ def _probes(typ: str) -> tuple[object, ...]:
     """Sample values of `typ`. Lists are tuples here, so a probe can be reused;
     `_fresh` turns one into the value passed."""
     if isinstance(typ, _Record):
-        return _combinations([_probes(t) + _boundaries(typ, n) for n, t in typ.fields])
+        ordinary = [_probes(t) for _, t in typ.fields]
+        if not typ.constraints:
+            return _combinations(ordinary)
+        edges = [_boundaries(typ, n, pool) for (n, _), pool in zip(typ.fields, ordinary)]
+        # Try boundaries together before mixing in ordinary probes. Their offsets
+        # in the full pools differ, so even the shortest valid model can be missed.
+        rows = _aligned([edge or pool[:1] for edge, pool in zip(edges, ordinary)])
+        return tuple(rows) + _combinations([p + e for p, e in zip(ordinary, edges)])
     if isinstance(typ, _TupleOf):
         return _combinations([_probes(t) for t in typ.items])
     if typ in (ARRAY, SHAPE):  # arrays are built from these shapes
@@ -422,7 +429,7 @@ def _probes(typ: str) -> tuple[object, ...]:
     }[typ]
 
 
-def _boundaries(rec: _Record, name: str) -> tuple[object, ...]:
+def _boundaries(rec: _Record, name: str, ordinary: tuple[object, ...]) -> tuple[object, ...]:
     """Probes of field `name` at its constraints' edges, where a theorem that
     leans on a constraint is most often false: `0` and `1` for `ge=0`, a
     `Literal`'s values, the shortest string or list allowed."""
@@ -433,7 +440,10 @@ def _boundaries(rec: _Record, name: str) -> tuple[object, ...]:
         if kind == "in":
             out += v
         elif kind == "min_len":
-            out.append("a" * v if dict(rec.fields)[name] == STR else (0,) * v)
+            # Repeat a singleton of the right type, including for lists of models.
+            # _fresh constructs a separate value for each element.
+            single = next(p for p in ordinary if len(p) == 1)
+            out.append(single * v)
         elif kind in ("ge", "le"):
             out += [v, v + 1 if kind == "ge" else v - 1]
         elif kind in ("gt", "lt"):
@@ -443,10 +453,15 @@ def _boundaries(rec: _Record, name: str) -> tuple[object, ...]:
     return tuple(out)
 
 
+def _aligned(pools: list[tuple[object, ...]]) -> list[tuple[object, ...]]:
+    """Each pool's probes side by side, cycling shorter pools."""
+    longest = max(map(len, pools), default=1)
+    return [tuple(p[i % len(p)] for p in pools) for i in range(longest)]
+
+
 def _combinations(pools: list[tuple[object, ...]]) -> tuple[tuple[object, ...], ...]:
     """Each pool's probes side by side with the others', then random combinations."""
-    longest = max(map(len, pools), default=1)
-    combos = [tuple(p[i % len(p)] for p in pools) for i in range(longest)]
+    combos = _aligned(pools)
     rng = random.Random(0)
     combos += [tuple(rng.choice(p) for p in pools) for _ in range(_SAMPLES)]
     return tuple(combos)

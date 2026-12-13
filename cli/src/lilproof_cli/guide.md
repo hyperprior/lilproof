@@ -123,6 +123,10 @@ Field(...)]` works too. Rejected: validators, defaults, aliases, other `Field` c
 (`multiple_of`, `pattern`), and any other config (`str_to_lower` changes values). Strict
 mode means a `Fraction` field takes no int: build it with `Fraction(...)`.
 
+When a proof fails, the counterexample search tries field boundaries together,
+including literal values and the shortest allowed strings and lists. Python validates
+each candidate model before the theorem runs. The search samples a finite set of inputs.
+
 Trusted, not checked: instances made without validation (`model_construct()`,
 `model_copy(update=...)`) must satisfy the constraints too.
 
