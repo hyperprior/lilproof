@@ -828,8 +828,12 @@ def test_loop_invariants():
         loops.squares_of_calls_are_non_negative,
     )
     check(
-        prove(loops.matmul_columns_is_defined)(loops.matmul_columns),
-        loops.matmul_columns_is_defined,
+        prove(loops.matmul_columns_non_negative)(loops.matmul_columns),
+        loops.matmul_columns_non_negative,
+    )
+    check(
+        prove(loops.count_columns_non_negative)(loops.count_columns),
+        loops.count_columns_non_negative,
     )
     with pytest.raises(ProofError, match="raises AssertionError"):
         check(

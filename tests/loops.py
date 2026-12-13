@@ -68,10 +68,23 @@ def matmul_columns(n: int, m: int, total: int, xs: list[int]) -> int:
 
 
 @theorem
-def matmul_columns_is_defined(n: int, m: int, total: int, xs: list[int]) -> bool:
-    # What is under test is that Lean accepts the definitions; facts about loops over
-    # NumPy shapes are beyond the default proof (the right side is never evaluated).
-    return len(xs) >= 0 or matmul_columns(n, m, total, xs) >= 0
+def matmul_columns_non_negative(n: int, m: int, total: int, xs: list[int]) -> bool:
+    return matmul_columns(n, m, total, xs) >= 0
+
+
+def count_columns(n: int, m: int, total: int) -> int:
+    """Even without recursion, evaluating the range during a proof timed out (#58)."""
+    count = 0
+    for i in range((np.zeros((n % 4 + 1, m % 4 + 1)) @ np.zeros((m % 4 + 1, 2))).shape[-1] % 7):
+        count += 1
+        total -= n
+        assert count >= 0
+    return count
+
+
+@theorem
+def count_columns_non_negative(n: int, m: int, total: int) -> bool:
+    return count_columns(n, m, total) >= 0
 
 
 def raising_invariant(x: int) -> int:

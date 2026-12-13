@@ -747,6 +747,17 @@ def «lilproof'prodNZ» : List Int → Int
 def «lilproof'fits» (dims : List Int) : Bool :=
   «lilproof'inRange» dims && decide (dims.length ≤ 64) &&
     decide (8 * «lilproof'prodNZ» dims ≤ «lilproof'maxSize»)
+-- If both dimensions are bounded, linear arithmetic can discharge the two bounds
+-- even when it cannot bound their product. 2^30 - 1 is the largest side of a
+-- square float64 matrix that fits. A zero dimension contributes 1 to prodNZ.
+theorem «lilproof'fits_matrix» (a b : Int)
+    (ha : 0 ≤ a) (ha' : a ≤ 1073741823) (hb : 0 ≤ b) (hb' : b ≤ 1073741823) :
+    «lilproof'fits» [a, b] = true := by
+  have : 8 * 1073741823 * 1073741823 ≤ «lilproof'maxSize» := by decide +kernel
+  have hab := Int.mul_le_mul ha' hb' hb (by decide)
+  simp [«lilproof'fits», «lilproof'inRange», «lilproof'prodNZ»]
+  (repeat' split) <;> simp_all <;> omega
+grind_pattern «lilproof'fits_matrix» => «lilproof'fits» [a, b]
 -- `np.zeros(dims)`, and an operation's new array: ValueError unless NumPy can make it.
 def «lilproof'zeros» (dims : List Int) : Option (List Int) :=
   if «lilproof'fits» dims then some dims else none
@@ -3335,6 +3346,7 @@ def _theorem(
             statement = f"({valid} → {statement})"
 
     defs = [*tr.def_names, *sorted(tr.helpers), *lemmas]
+    shape_range = tactic is None and {"«lilproof'fits»", "«lilproof'range»"} <= tr.helpers
     if tactic is None:
         # Whether NumPy can make each array splits on every dimension being 0.
         grind = "grind (splits := 24)" if "«lilproof'fits»" in tr.helpers else "grind"
@@ -3346,7 +3358,10 @@ def _theorem(
         ints = [lean_name(p) for p, t in thm.params if t == INT]
         # Recursion first: induction following it fits a recursive function best, and
         # every failed attempt spends the proof's shared time budget.
-        tries = [tactic, *(f"(fun_induction {f} <;> {tactic})" for f in tr.recursive)]
+        recursive = [f"(fun_induction {f} <;> {tactic})" for f in tr.recursive]
+        # Repeatedly unfolding a recursive shape computation can exhaust the
+        # heartbeat budget before induction sees the loop invariant.
+        tries = [*recursive, tactic] if shape_range else [tactic, *recursive]
         tries += [f"(induction {xs} <;> {tactic})" for xs in lists]
         # An array of unknown rank, split by rank (up to 4), so the header's
         # closed forms of `broadcast` and `matmul` apply to each.
@@ -3361,6 +3376,10 @@ def _theorem(
         if len(tries) > 1:
             tactic = "first | " + " | ".join(tries)
     head = f"theorem {name} :"
+    if shape_range:
+        # Normalizing the projection of a fold can otherwise evaluate the entire
+        # range on symbolic shapes (#58). The range lemmas still apply.
+        head = "attribute [local irreducible] «lilproof'range» in\n" + head
     if thm.params:
         head += f" ∀ {_binders(thm.params)}, {statement} := by\n"
         head += f"  intro {' '.join(lean_name(p) for p, _ in thm.params)}\n"
