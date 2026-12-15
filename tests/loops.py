@@ -51,6 +51,40 @@ def squares_of_calls_are_non_negative(xs: list[int], ys: list[int]) -> bool:
     return squares_of_calls(xs, ys) >= 0
 
 
+def conditional_calls(xs: list[int], ys: list[int]) -> int:
+    """Calls that run only under a condition (#57): a branch of `a if c else b`,
+    the right side of `and`/`or`, a chained comparison's later operand."""
+    if len(xs) == 0:
+        return 0
+    total = 0
+    for y in ys:
+        total += conditional_calls(xs[1:], ys) ** 2 if y > 0 else 0
+        total += 1 if y > 1 and conditional_calls(xs[1:], ys[:y]) > 2 else 0
+        total += 1 if y < 0 or 0 < y < conditional_calls(xs[1:], ys) else 0
+        assert total >= 0
+    return total
+
+
+@theorem
+def conditional_calls_are_non_negative(xs: list[int], ys: list[int]) -> bool:
+    return conditional_calls(xs, ys) >= 0
+
+
+def countdown_calls(n: int, ys: list[int]) -> int:
+    """A conditional call that terminates only on its path: `n - 1` is nearer 0
+    only if `n > 0`."""
+    total = 0
+    for y in ys:
+        total += countdown_calls(n - 1, ys) ** 2 if n > 0 else y * y
+        assert total >= 0
+    return total
+
+
+@theorem
+def countdown_calls_are_non_negative(n: int, ys: list[int]) -> bool:
+    return countdown_calls(n, ys) >= 0
+
+
 def raising_invariant(x: int) -> int:
     total = x
     for i in range(3):
