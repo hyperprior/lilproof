@@ -827,6 +827,15 @@ def test_loop_invariants():
         prove(loops.squares_of_calls_are_non_negative)(loops.squares_of_calls),
         loops.squares_of_calls_are_non_negative,
     )
+    # calls under a condition are opaque, not the arithmetic around them (#57)
+    check(
+        prove(loops.conditional_calls_are_non_negative)(loops.conditional_calls),
+        loops.conditional_calls_are_non_negative,
+    )
+    check(
+        prove(loops.countdown_calls_are_non_negative)(loops.countdown_calls),
+        loops.countdown_calls_are_non_negative,
+    )
     with pytest.raises(ProofError, match="raises AssertionError"):
         check(
             prove(loops.running_total_is_non_negative)(loops.running_total),

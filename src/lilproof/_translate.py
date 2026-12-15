@@ -1404,30 +1404,16 @@ def _guard(ok: str | None, term: str) -> str:
     return term if ok is None else f"(decide {ok} && {term})"
 
 
-def _eager(node: ast.expr) -> Iterator[ast.expr]:
-    """`node` and the subexpressions Python always evaluates with it, innermost
-    first: not those under a condition (`if`/`else`, `and`/`or`, a chained
-    comparison's later operands) or in a comprehension's body (its first
-    iterable is evaluated outside it) or a lambda."""
+def _outside(node: ast.expr) -> list[ast.expr]:
+    """`node`'s subexpressions, in evaluation order, but not those in a
+    comprehension's body (its first iterable is evaluated outside it) or a lambda."""
     match node:
-        case ast.IfExp(test=test):
-            children: list[ast.AST] = [test]
-        case ast.BoolOp(values=[first, *_]):
-            children = [first]
-        case ast.Compare(left=left, comparators=[first, *_]):
-            children = [left, first]
         case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
-            children = [node.generators[0].iter]
+            return [node.generators[0].iter]
         case ast.Lambda():
-            children = []
-        case _:
-            children = list(ast.iter_child_nodes(node))
-    for child in children:
-        if isinstance(child, ast.keyword):
-            child = child.value
-        if isinstance(child, ast.expr):
-            yield from _eager(child)
-    yield node
+            return []
+    children = (c.value if isinstance(c, ast.keyword) else c for c in ast.iter_child_nodes(node))
+    return [c for c in children if isinstance(c, ast.expr)]
 
 
 def _after(haves: str, term: str) -> str:
@@ -1477,6 +1463,7 @@ class _Translator:
         self.helpers: set[str] = set()  # header defs the generated code uses
         self.conditions = 0  # how many `ok` conditions have been produced
         self.hoisted: dict[ast.expr, tuple[str, str]] = {}  # recursive calls bound by `hoist`
+        self.guards: dict[ast.expr, str] = {}  # conditions binding a hypothesis, by `hoist`
         self.defining: set[types.FunctionType] = set()  # functions `define` is emitting
         self.recursed: set[types.FunctionType] = set()  # of those, the ones calling themselves
         self.recursive: list[str] = []  # Lean names of recursive defs, for the default proof
@@ -1783,7 +1770,8 @@ class _Translator:
 
     def binder(self, code: str) -> str:
         """`let`, or `have` if `code` calls the function being defined (one
-        `hoist` could not bind first: under a condition, or in a loop's fold).
+        `hoist` could not bind first: in a comprehension's body, in ok mode under
+        a condition, or in a loop's fold).
 
         Inside its own definition a recursive call's value is unknown anyway; a
         `let` would show it to the proofs in scope (loop invariants), and Lean's
@@ -1794,32 +1782,108 @@ class _Translator:
 
     @contextlib.contextmanager
     def hoist(self, fn: _Function, value: ast.expr, env: _Env) -> Iterator[str]:
-        """`have`s binding each call `fn` makes to itself that Python evaluates
-        whenever it evaluates `value` (see `_eager`); while open, those calls
+        """`have`s binding each call `fn` makes to itself in `value` (not in a
+        comprehension's body or a lambda, see `_outside`); while open, those calls
         translate to their locals. So a `let` of the rest of `value` shows proofs
-        in scope what it does with the results, but not the calls (see `binder`)."""
-        haves, calls = [], []
-        try:
-            for node in _eager(value):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-                    continue
-                if node.func.id in env:
-                    continue
-                try:
-                    callee = self.resolve(fn, node, node.func.id)
-                except Unsupported:
-                    continue
-                if inspect.unwrap(callee) is not fn.obj:
-                    continue
-                code, typ = self.expr(fn, node, env)
-                var = self.fresh("call")
-                haves.append(f"have {var} : {_lean_type(typ)} := {_as_value(code, typ)};")
+        in scope what it does with the results, but not the calls (see `binder`).
+
+        A call Python makes only under conditions (a branch of `a if c else b`, a
+        later operand of `and`/`or` or of a chained comparison) is bound as a
+        function of proofs of them, which each condition's `if h : c` in `expr`
+        passes (`guards`): its termination proof may need them. In ok mode, where
+        no proof sees the locals, only the calls Python always makes are bound."""
+        haves: list[str] = []
+        calls: list[ast.expr] = []
+        guarded: list[ast.expr] = []
+
+        def calls_itself(node: ast.expr) -> bool:
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                return False
+            if node.func.id in env:
+                return False
+            try:
+                callee = self.resolve(fn, node, node.func.id)
+            except Unsupported:
+                return False
+            return inspect.unwrap(callee) is fn.obj
+
+        def conditional(node: ast.expr) -> bool:
+            """Whether a call to bind runs only if `node`, a later operand, runs."""
+            if self.ok_mode:
+                return False
+            todo = [node]
+            while todo:
+                n = todo.pop()
+                if calls_itself(n):
+                    return True
+                todo += _outside(n)
+            return False
+
+        def guard(node: ast.expr, path: list[tuple[str, str]], cond: str) -> list[tuple[str, str]]:
+            """`path` extended by `cond`, proved by the hypothesis that the
+            condition `node` binds."""
+            h = self.guards[node] = self.fresh("h")
+            guarded.append(node)
+            return [*path, (h, cond)]
+
+        def visit(node: ast.expr, path: list[tuple[str, str]]) -> None:
+            """Binds the calls in `node`, innermost first, which Python makes
+            only if the conditions on `path` hold."""
+            match node:
+                case ast.IfExp(test=test, body=body, orelse=orelse):
+                    visit(test, path)
+                    if conditional(body) or conditional(orelse):
+                        cond = self.expect(fn, test, env, PROP)
+                        visit(body, guard(test, path, cond))
+                        visit(orelse, [*path, (self.guards[test], f"(¬{cond})")])
+                    return
+                case ast.BoolOp(op=op, values=[first, *later]):
+                    visit(first, path)
+                    for i, (before, v) in enumerate(zip([first, *later], later)):
+                        if not any(map(conditional, later[i:])):
+                            break
+                        cond = self.expect(fn, before, env, PROP)
+                        cond = cond if isinstance(op, ast.And) else f"(¬{cond})"
+                        path = guard(before, path, cond)
+                        visit(v, path)
+                    return
+                case ast.Compare(left=left, ops=ops, comparators=[first, *later]):
+                    visit(left, path)
+                    visit(first, path)
+                    values = [left, first, *later]
+                    for i, v in enumerate(later):
+                        if not any(map(conditional, later[i:])):
+                            break
+                        # `values[i+2]` runs if `values[i] <op> values[i+1]` holds.
+                        operands = self.operands(fn, values, env)
+                        cond = self.compare(fn, node, ops[i], operands[i], operands[i + 1])
+                        path = guard(values[i + 1], path, f"({cond})")
+                        visit(v, path)
+                    return
+            for child in _outside(node):
+                visit(child, path)
+            if not calls_itself(node):
+                return
+            code, typ = self.expr(fn, node, env)
+            var, value = self.fresh("call"), _as_value(code, typ)
+            if path:
+                hyps = " ".join(f"({h} : {c})" for h, c in path)
+                names = " ".join(h for h, _ in path)
+                haves.append(f"have {var} : ∀ {hyps}, {_lean_type(typ)} := fun {names} => {value};")
+                self.hoisted[node] = _from_value(f"({var} {names})", typ)
+            else:
+                haves.append(f"have {var} : {_lean_type(typ)} := {value};")
                 self.hoisted[node] = _from_value(var, typ)
-                calls.append(node)
+            calls.append(node)
+
+        try:
+            visit(value, [])
             yield " ".join(haves)
         finally:
             for node in calls:
                 del self.hoisted[node]
+            for node in guarded:
+                del self.guards[node]
 
     def block(
         self,
@@ -2612,6 +2676,20 @@ class _Translator:
             "== and !=; `in` a list or tuple; `is None` an `int | None`",
         )
 
+    def guarded(self, conds: list[ast.expr], parts: list[str], sep: str, branches: str) -> str:
+        """`parts` joined by `sep`, each of whose later ones Python evaluates only
+        if the one before (from `conds`) lets it; where `hoist` bound a call under
+        that condition, `if h : <part> then <branches with the rest>`."""
+        if not any(c in self.guards for c in conds):
+            return "(" + sep.join(parts) + ")"
+        acc = parts[-1]
+        for c, part in zip(reversed(conds[: len(parts) - 1]), reversed(parts[:-1])):
+            if c in self.guards:
+                acc = f"(if {self.guards[c]} : {part} then {branches.format(acc)})"
+            else:
+                acc = f"({part}{sep}{acc})"
+        return acc
+
     def expr(self, fn: _Function, node: ast.expr, env: _Env) -> tuple[str, str]:
         if node in self.hoisted:
             return self.hoisted[node]
@@ -2685,15 +2763,17 @@ class _Translator:
             case ast.BinOp(op=ast.Div()):
                 raise self.fail(fn, node, "`/` of ints produces a float; use `//` or `Fraction`")
             case ast.BoolOp(op=op, values=values):
-                sep = " ∧ " if isinstance(op, ast.And) else " ∨ "
-                return "(" + sep.join(self.expect(fn, v, env, PROP) for v in values) + ")", PROP
+                parts = [self.expect(fn, v, env, PROP) for v in values]
+                if isinstance(op, ast.And):
+                    return self.guarded(values[:-1], parts, " ∧ ", "{} else False"), PROP
+                return self.guarded(values[:-1], parts, " ∨ ", "True else {}"), PROP
             case ast.Compare(left=left, ops=ops, comparators=comparators):
                 operands = self.operands(fn, [left, *comparators], env)
                 terms = [
                     self.compare(fn, node, op, operands[i], operands[i + 1])
                     for i, op in enumerate(ops)
                 ]
-                return "(" + " ∧ ".join(terms) + ")", PROP
+                return self.guarded(comparators, terms, " ∧ ", "{} else False"), PROP
             case ast.List(elts=elts, ctx=ast.Load()):
                 kinds = {self.expr(fn, e, env)[1] for e in elts} or {INT}
                 elem = OPT if kinds == {INT, OPT} else next(iter(kinds))
@@ -2758,7 +2838,8 @@ class _Translator:
                     no, typ = self.expect(fn, orelse, env, OPT), OPT
                 elif other != typ:
                     no = self.expect(fn, orelse, env, typ)  # reports the mismatch
-                return f"(if {cond} then {yes} else {no})", typ
+                h = f"{self.guards[test]} : " if test in self.guards else ""
+                return f"(if {h}{cond} then {yes} else {no})", typ
             case ast.Attribute(value=v, attr=attr):
                 code, typ = self.expr(fn, v, env)
                 if typ == FRAC and attr in ("numerator", "denominator"):
